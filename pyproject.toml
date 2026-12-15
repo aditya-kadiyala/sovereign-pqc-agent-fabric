@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sovereign-pqc-agent-fabric"
+version = "1.0.0"
+description = "Sovereign Multi-Agent StateGraph Orchestration, MCP JSON-RPC Runtime, and NIST FIPS 203 (ML-KEM-768) Post-Quantum Crypto-Agile Audit Fabric"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+  { name = "Aditya Kadiyala", email = "aditya.kadiyala@gmail.com" }
+]
+keywords = [
+  "agentic-ai",
+  "multi-agent-orchestration",
+  "stategraph",
+  "model-context-protocol",
+  "mcp",
+  "post-quantum-cryptography",
+  "ml-kem-768",
+  "fips-203",
+  "tamper-evident-audit"
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Financial and Insurance Industry",
+  "Intended Audience :: Telecommunications Industry",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security :: Cryptography",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed"
+]
+dependencies = []
+
+[project.optional-dependencies]
+pqc-native = ["liboqs-python>=0.10.0"]
+asgi = ["fastapi>=0.115.0", "uvicorn>=0.30.0"]
+
+[project.scripts]
+sovereign-fabric = "sovereign_fabric.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
