@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.0] - 2026-12-26
+### Added
+- **Integrated CycloneDX 1.6 `CBOM` & 12-Jurisdiction Regulatory Compliance Engine (`cbom.py`)**: Zero-dependency source/config cryptographic scanner evaluating findings against `US-CNSA2`, `FR-ANSSI`, `IN-CII`, `SG-MAS`, `AU-ASD`, `DE-BSI`, `EU-NIS2`, `US-NIST`, `UK-NCSC`, `JP-GOV`, `KR-NIS`, and `CA-CCCS`.
+- **CLI & Wire Endpoints**: Added `sovereign-fabric --cbom <path> [--cbom-jurisdiction CODE]` and `POST /v1/cbom/scan` (`29/29` automated unit, KAT, wire, CBOM & hygiene tests passing).
+
 ## [1.1.0] - 2026-12-26
 ### Added
 - **NIST FIPS 203 §7.2 Encapsulation Key Validation**: Strict `ByteDecode_12` `< q = 3329` modulus check and round-trip canonical encoding check on all `ML-KEM-768` public keys.

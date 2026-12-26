@@ -51,6 +51,11 @@ from sovereign_fabric.pqc_signatures import (
     mldsa_ntt,
     mldsa_ntt_inv,
 )
+from sovereign_fabric.cbom import (
+    GLOBAL_PQC_MANDATES,
+    build_cyclonedx_cbom,
+    scan_path_for_cbom,
+)
 from sovereign_fabric.server import AsyncHTTPFabricServer
 
 
@@ -708,6 +713,83 @@ class TestNISTHardeningHybridAndSignatures(unittest.TestCase):
             if pattern.search(text):
                 violations.append(str(fp.relative_to(repo_root)))
         self.assertEqual(violations, [], f"Client identifier leak detected in: {violations}")
+
+    def test_26_cbom_detects_quantum_vulnerable_and_weak_primitives(self) -> None:
+        import tempfile
+
+        sample = "\n".join([
+            "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)",
+            "ec_key = ec.generate_private_key(ec.SECP256R1())",
+            "digest = hashlib.md5(b'legacy').hexdigest()",
+            "ctx = ssl.PROTOCOL_TLSv1",
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = f"{tmp}/legacy_service.py"
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(sample)
+            findings = scan_path_for_cbom(tmp)
+            cbom = build_cyclonedx_cbom("legacy-service", findings, as_of="2026-12-26")
+
+        self.assertEqual(cbom["bomFormat"], "CycloneDX")
+        self.assertEqual(cbom["specVersion"], "1.6")
+        self.assertGreaterEqual(len(findings), 4)
+        self.assertTrue(any(f.rule_id == "CBOM-ASYM-RSA" for f in findings))
+        self.assertTrue(any(f.rule_id == "CBOM-ASYM-ECC" for f in findings))
+        self.assertTrue(any(f.rule_id == "CBOM-HASH-WEAK" for f in findings))
+        self.assertEqual(len(cbom["regulatory_compliance_matrix"]), len(GLOBAL_PQC_MANDATES))
+        self.assertTrue(
+            all(r["status"] == "NON_COMPLIANT_OVERDUE" for r in cbom["regulatory_compliance_matrix"])
+        )
+
+    def test_27_cbom_verifies_self_repository_12_jurisdiction_compliance(self) -> None:
+        import pathlib
+
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        findings = scan_path_for_cbom(repo_root)
+        cbom = build_cyclonedx_cbom("sovereign-pqc-agent-fabric", findings, as_of="2026-12-26")
+        props = {p["name"]: p["value"] for p in cbom["metadata"]["properties"]}
+        self.assertEqual(props["cbom:quantum_vulnerable_findings"], "0")
+        self.assertEqual(props["cbom:jurisdictions_evaluated"], "12")
+        self.assertGreater(int(props["cbom:pqc_ready_findings"]), 0)
+        self.assertTrue(
+            all(r["status"] == "COMPLIANT" for r in cbom["regulatory_compliance_matrix"])
+        )
+
+    def test_28_cli_cbom_flag_emits_valid_cyclonedx_json(self) -> None:
+        import io
+        import pathlib
+        from contextlib import redirect_stdout
+        from sovereign_fabric.cli import main as cli_main
+
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli_main(["--cbom", str(repo_root), "--cbom-jurisdiction", "US-CNSA2", "--cbom-as-of", "2026-12-26"])
+        self.assertEqual(rc, 0)
+        doc = json.loads(buf.getvalue())
+        self.assertEqual(doc["bomFormat"], "CycloneDX")
+        self.assertEqual(len(doc["regulatory_compliance_matrix"]), 1)
+        self.assertEqual(doc["regulatory_compliance_matrix"][0]["code"], "US-CNSA2")
+        self.assertEqual(doc["regulatory_compliance_matrix"][0]["status"], "COMPLIANT")
+
+class TestAsyncCBOMHTTP(unittest.IsolatedAsyncioTestCase):
+    """Async HTTP/1.1 wire integration test for POST /v1/cbom/scan."""
+
+    async def test_29_http_cbom_scan_endpoint_integration(self) -> None:
+        import pathlib
+
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        server = AsyncHTTPFabricServer(host="127.0.0.1", port=0)
+        code, resp = await _http_wire_request(
+            server,
+            "POST",
+            "/v1/cbom/scan",
+            {"target_path": str(repo_root), "jurisdiction": "JP-GOV", "as_of": "2026-12-26"},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(resp["bomFormat"], "CycloneDX")
+        self.assertEqual(resp["regulatory_compliance_matrix"][0]["code"], "JP-GOV")
+        self.assertEqual(resp["regulatory_compliance_matrix"][0]["status"], "COMPLIANT")
 
 
 if __name__ == "__main__":

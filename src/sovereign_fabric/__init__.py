@@ -7,6 +7,14 @@ from .audit_ledger import (
     LedgerVerificationReport,
     SealedAuditBundle,
 )
+from .cbom import (
+    GLOBAL_PQC_MANDATES,
+    CryptoFinding,
+    PQCJurisdictionMandate,
+    build_cyclonedx_cbom,
+    evaluate_jurisdiction_compliance,
+    scan_path_for_cbom,
+)
 from .graph import (
     CircuitBreaker,
     CircuitBreakerOpenError,
@@ -40,7 +48,7 @@ from .pqc_signatures import (
     SignatureVerificationError,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "AuditEntry",
@@ -48,10 +56,12 @@ __all__ = [
     "CircuitBreaker",
     "CircuitBreakerOpenError",
     "CircuitState",
+    "CryptoFinding",
     "DetachedPQCSignatureBundle",
     "DualPQCEvidenceSigner",
     "EnvelopeAuthenticationError",
     "ExecutionResult",
+    "GLOBAL_PQC_MANDATES",
     "HybridPQCEnvelope",
     "KEMKeyPair",
     "LedgerTamperError",
@@ -61,6 +71,7 @@ __all__ = [
     "MLDSA65Signer",
     "MLKEM768Engine",
     "MaxCyclesExceededError",
+    "PQCJurisdictionMandate",
     "PQCSealedPayload",
     "RetryPolicy",
     "SLHDSAShake128Signer",
@@ -70,7 +81,10 @@ __all__ = [
     "StateGraph",
     "TraceEvent",
     "X25519MLKEM768HybridKEM",
+    "build_cyclonedx_cbom",
+    "evaluate_jurisdiction_compliance",
     "hkdf_sha256",
+    "scan_path_for_cbom",
     "validate_mlkem768_encapsulation_key",
     "x25519_keygen",
     "x25519_scalar_mult",

@@ -20,6 +20,7 @@ from typing import Any
 from . import __version__
 from .agents import SovereignTriageRuntime
 from .audit_ledger import AuditLedger, LedgerTamperError
+from .cbom import build_cyclonedx_cbom, scan_path_for_cbom
 from .pqc_envelope import EnvelopeAuthenticationError
 from .server import AsyncHTTPFabricServer
 
@@ -229,8 +230,35 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080)")
+    parser.add_argument(
+        "--cbom",
+        metavar="PATH",
+        help="Scan a file or repository and emit a CycloneDX 1.6 CBOM + 12-jurisdiction PQC matrix",
+    )
+    parser.add_argument(
+        "--cbom-jurisdiction",
+        default="ALL",
+        help="Jurisdiction filter for --cbom (e.g. ALL, US-CNSA2, FR-ANSSI, IN-CII, SG-MAS, EU-NIS2, JP-GOV)",
+    )
+    parser.add_argument(
+        "--cbom-as-of",
+        default=None,
+        help="Reference date YYYY-MM-DD for --cbom regulatory countdown calculation",
+    )
 
     args = parser.parse_args(argv)
+    if args.cbom:
+        import pathlib
+
+        findings = scan_path_for_cbom(args.cbom)
+        cbom_doc = build_cyclonedx_cbom(
+            pathlib.Path(args.cbom).resolve().name,
+            findings,
+            as_of=args.cbom_as_of,
+            jurisdiction_filter=args.cbom_jurisdiction,
+        )
+        print(json.dumps(cbom_doc, indent=2))
+        return 0
     if args.serve:
         try:
             asyncio.run(_serve_forever(args.host, args.port))

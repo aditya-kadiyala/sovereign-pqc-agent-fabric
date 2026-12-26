@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from . import __version__
 from .agents import SovereignTriageRuntime
 from .audit_ledger import AuditLedger, LedgerTamperError, SealedAuditBundle
+from .cbom import build_cyclonedx_cbom, scan_path_for_cbom
 from .pqc_envelope import EnvelopeAuthenticationError, SUITE_ID_HYBRID_MLKEM768
 
 _HTTP_STATUS_TEXT: dict[int, str] = {
@@ -117,6 +118,30 @@ class SovereignFabricService:
                 return 200, {"valid": True, "verification": report.to_dict()}
             except (EnvelopeAuthenticationError, LedgerTamperError) as exc:
                 return 422, {"valid": False, "tamper_detected": True, "reason": str(exc)}
+
+        if clean_path == "/v1/cbom/scan":
+            if upper_method != "POST":
+                return 405, {"error": "Method not allowed"}
+            try:
+                req_obj = json.loads(body.decode("utf-8")) if body else {}
+            except json.JSONDecodeError as exc:
+                return 400, {"error": f"Malformed JSON payload: {exc}"}
+            target_path = req_obj.get("target_path")
+            if not isinstance(target_path, str) or not target_path.strip():
+                return 422, {"error": "Missing required string field 'target_path'."}
+            try:
+                import pathlib
+
+                findings = scan_path_for_cbom(target_path)
+                cbom_doc = build_cyclonedx_cbom(
+                    pathlib.Path(target_path).resolve().name,
+                    findings,
+                    as_of=req_obj.get("as_of"),
+                    jurisdiction_filter=str(req_obj.get("jurisdiction", "ALL")),
+                )
+                return 200, cbom_doc
+            except FileNotFoundError as exc:
+                return 404, {"error": str(exc)}
 
         return 404, {"error": f"Route not found: {clean_path}"}
 
@@ -224,8 +249,8 @@ def create_fastapi_app(service: SovereignFabricService | None = None) -> Any:
     svc = service or SovereignFabricService()
     app = FastAPI(
         title="Sovereign PQC Agent Fabric",
-        version="1.0.0",
-        description="Multi-Agent StateGraph + MCP JSON-RPC + NIST FIPS 203 ML-KEM-768 Audit Service",
+        version=__version__,
+        description="Multi-Agent StateGraph + MCP JSON-RPC + NIST FIPS 203/204/205 & CycloneDX 1.6 CBOM Service",
     )
 
     @app.get("/health")
