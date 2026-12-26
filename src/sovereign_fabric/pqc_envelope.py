@@ -197,6 +197,109 @@ def _encode_message_to_poly(msg32: bytes) -> list[int]:
     return [half_q_ceil if ((bits >> i) & 1) else 0 for i in range(MLKEM_N)]
 
 
+def validate_mlkem768_encapsulation_key(ek: bytes) -> list[list[int]]:
+    """FIPS 203 Section 7.2 Encapsulation Key Check (ByteDecode_12 modulus check < q=3329)."""
+    if len(ek) != 1184:
+        raise ValueError(f"Invalid ML-KEM-768 public key length: {len(ek)} (expected 1184).")
+    t_hat: list[list[int]] = []
+    for i in range(MLKEM_K):
+        chunk = ek[i * 384 : (i + 1) * 384]
+        poly = _unpack_bits(chunk, MLKEM_N, 12)
+        if any(coeff >= MLKEM_Q for coeff in poly):
+            raise ValueError(
+                "FIPS 203 §7.2 encapsulation key modulus check failed: ByteDecode_12 coefficient >= 3329."
+            )
+        if _pack_bits(poly, 12) != chunk:
+            raise ValueError("FIPS 203 §7.2 ByteEncode_12 roundtrip check failed.")
+        t_hat.append(poly)
+    return t_hat
+
+
+# ============================================================================
+# RFC 7748 X25519 ELLIPTIC-CURVE DIFFIE-HELLMAN (GF(2^255 - 19), a24 = 121665)
+# ============================================================================
+_X25519_P = (1 << 255) - 19
+_X25519_A24 = 121665
+
+
+def _x25519_clamp_scalar(k_bytes: bytes) -> int:
+    if len(k_bytes) != 32:
+        raise ValueError("X25519 scalar must be 32 bytes.")
+    b = bytearray(k_bytes)
+    b[0] &= 248
+    b[31] &= 127
+    b[31] |= 64
+    return int.from_bytes(b, "little")
+
+
+def _x25519_decode_u(u_bytes: bytes) -> int:
+    if len(u_bytes) != 32:
+        raise ValueError("X25519 u-coordinate must be 32 bytes.")
+    b = bytearray(u_bytes)
+    b[31] &= 127
+    return int.from_bytes(b, "little")
+
+
+def _x25519_cswap(swap: int, x2: int, x3: int) -> tuple[int, int]:
+    mask = -swap
+    dummy = mask & (x2 ^ x3)
+    return x2 ^ dummy, x3 ^ dummy
+
+
+def x25519_scalar_mult(scalar32: bytes, u_point32: bytes) -> bytes:
+    """RFC 7748 Section 5 constant-structure Montgomery ladder on Curve25519."""
+    k = _x25519_clamp_scalar(scalar32)
+    x_1 = _x25519_decode_u(u_point32)
+    x_2, z_2 = 1, 0
+    x_3, z_3 = x_1, 1
+    swap = 0
+    p = _X25519_P
+
+    for t in range(254, -1, -1):
+        k_t = (k >> t) & 1
+        swap ^= k_t
+        x_2, x_3 = _x25519_cswap(swap, x_2, x_3)
+        z_2, z_3 = _x25519_cswap(swap, z_2, z_3)
+        swap = k_t
+
+        a = (x_2 + z_2) % p
+        aa = (a * a) % p
+        b = (x_2 - z_2) % p
+        bb = (b * b) % p
+        e = (aa - bb) % p
+        c = (x_3 + z_3) % p
+        d = (x_3 - z_3) % p
+        da = (d * a) % p
+        cb = (c * b) % p
+        x_3 = pow(da + cb, 2, p)
+        z_3 = (x_1 * pow(da - cb, 2, p)) % p
+        x_2 = (aa * bb) % p
+        z_2 = (e * (aa + _X25519_A24 * e)) % p
+
+    x_2, x_3 = _x25519_cswap(swap, x_2, x_3)
+    z_2, z_3 = _x25519_cswap(swap, z_2, z_3)
+    res = (x_2 * pow(z_2, p - 2, p)) % p
+    return res.to_bytes(32, "little")
+
+
+def x25519_keygen(*, seed: bytes | None = None) -> tuple[bytes, bytes]:
+    """Generate RFC 7748 X25519 (public_key_32, secret_key_32) pair."""
+    sk = seed if seed is not None else os.urandom(32)
+    if len(sk) != 32:
+        raise ValueError("X25519 secret key seed must be 32 bytes.")
+    base_point = (9).to_bytes(32, "little")
+    pk = x25519_scalar_mult(sk, base_point)
+    return pk, sk
+
+
+def x25519_shared_secret(secret_key32: bytes, peer_public_key32: bytes) -> bytes:
+    """Compute X25519 shared secret and reject all-zero low-order output per RFC 7748 §6.1."""
+    ss = x25519_scalar_mult(secret_key32, peer_public_key32)
+    if hmac.compare_digest(ss, b"\x00" * 32):
+        raise ValueError("RFC 7748 §6.1: Rejected all-zero low-order X25519 shared secret.")
+    return ss
+
+
 def _decode_poly_to_message(poly: list[int]) -> bytes:
     comp = _compress_poly(poly, 1)
     acc = 0
@@ -288,12 +391,7 @@ class MLKEM768Engine:
         return ek_bytes, dk_bytes
 
     def _pke_encrypt(self, ek: bytes, msg32: bytes, coins32: bytes) -> bytes:
-        if len(ek) != self.PK_BYTES:
-            raise ValueError(f"Invalid ML-KEM-768 public key length: {len(ek)}")
-        t_hat = [
-            _unpack_bits(ek[i * 384 : (i + 1) * 384], MLKEM_N, 12)
-            for i in range(MLKEM_K)
-        ]
+        t_hat = validate_mlkem768_encapsulation_key(ek)
         rho = ek[1152:1184]
         a_hat = [
             [_sample_ntt(rho, j, i) for j in range(MLKEM_K)]
@@ -387,13 +485,12 @@ class MLKEM768Engine:
         self, public_key: bytes, *, randomness: bytes | None = None
     ) -> tuple[bytes, bytes]:
         """FIPS 203 Algorithm 17: ML-KEM.Encaps -> (ciphertext, shared_secret)."""
+        validate_mlkem768_encapsulation_key(public_key)
         if self._use_liboqs and _oqs is not None:
             with _oqs.KeyEncapsulation("ML-KEM-768") as kem:
                 ct, ss = kem.encap_secret(public_key)
             return ct, ss
 
-        if len(public_key) != self.PK_BYTES:
-            raise ValueError(f"Expected {self.PK_BYTES}-byte ML-KEM-768 public key.")
         m = randomness if randomness is not None else os.urandom(32)
         if len(m) != 32:
             raise ValueError("Encapsulation randomness must be 32 bytes.")
@@ -432,6 +529,80 @@ class MLKEM768Engine:
         if hmac.compare_digest(ciphertext, c_prime):
             return k_prime
         return k_bar
+
+
+class X25519MLKEM768HybridKEM:
+    """IETF X25519 + NIST FIPS 203 ML-KEM-768 Composite Hybrid KEM (X-Wing / TLS 1.3 combiner).
+
+    Geometry:
+    - Public key : 32B X25519_pk || 1184B ML-KEM-768_ek = 1216 bytes
+    - Secret key : 32B X25519_sk || 32B X25519_pk || 2400B ML-KEM-768_dk = 2464 bytes
+    - Ciphertext : 32B X25519_eph_pk || 1088B ML-KEM-768_ct = 1120 bytes
+    - Shared key : SHA3-256("X25519-MLKEM768-HYBRID-V1" || mlkem_ss || x25519_ss || eph_pk || rec_x25519_pk)
+    """
+
+    PK_BYTES = 32 + MLKEM768Engine.PK_BYTES  # 1216
+    SK_BYTES = 64 + MLKEM768Engine.SK_BYTES  # 2464
+    CT_BYTES = 32 + MLKEM768Engine.CT_BYTES  # 1120
+    SS_BYTES = 32
+
+    def __init__(self, mlkem: MLKEM768Engine | None = None) -> None:
+        self._mlkem = mlkem or MLKEM768Engine()
+
+    @property
+    def algorithm(self) -> str:
+        return "X25519-ML-KEM-768"
+
+    @property
+    def provider_name(self) -> str:
+        return f"rfc7748-x25519+{self._mlkem.provider_name}"
+
+    def keygen(self, *, seed: bytes | None = None) -> KEMKeyPair:
+        if seed is not None and len(seed) != 96:
+            raise ValueError("X25519-ML-KEM-768 deterministic seed must be 96 bytes (32B X25519 || 64B ML-KEM).")
+        mat = seed if seed is not None else os.urandom(96)
+        x_pk, x_sk = x25519_keygen(seed=mat[:32])
+        pq_kp = self._mlkem.keygen(seed=mat[32:96])
+        pk = x_pk + pq_kp.public_key
+        sk = x_sk + x_pk + pq_kp.secret_key
+        kid = hashlib.sha256(pk).hexdigest()[:16]
+        return KEMKeyPair(
+            algorithm=self.algorithm,
+            provider=self.provider_name,
+            key_id=f"x25519-mlkem768-{kid}",
+            public_key=pk,
+            secret_key=sk,
+        )
+
+    def encapsulate(
+        self, public_key: bytes, *, randomness: bytes | None = None
+    ) -> tuple[bytes, bytes]:
+        if len(public_key) != self.PK_BYTES:
+            raise ValueError(f"Expected {self.PK_BYTES}-byte X25519-ML-KEM-768 public key.")
+        rec_x_pk, rec_pq_ek = public_key[:32], public_key[32:]
+        if randomness is not None and len(randomness) != 64:
+            raise ValueError("Hybrid encapsulation randomness must be 64 bytes (32B X25519 || 32B ML-KEM).")
+        coins = randomness if randomness is not None else os.urandom(64)
+        eph_x_pk, eph_x_sk = x25519_keygen(seed=coins[:32])
+        x_ss = x25519_shared_secret(eph_x_sk, rec_x_pk)
+        pq_ct, pq_ss = self._mlkem.encapsulate(rec_pq_ek, randomness=coins[32:64])
+        combined_ss = hashlib.sha3_256(
+            b"X25519-MLKEM768-HYBRID-V1" + pq_ss + x_ss + eph_x_pk + rec_x_pk
+        ).digest()
+        return eph_x_pk + pq_ct, combined_ss
+
+    def decapsulate(self, secret_key: bytes, ciphertext: bytes) -> bytes:
+        if len(secret_key) != self.SK_BYTES:
+            raise ValueError(f"Expected {self.SK_BYTES}-byte X25519-ML-KEM-768 secret key.")
+        if len(ciphertext) != self.CT_BYTES:
+            raise ValueError(f"Expected {self.CT_BYTES}-byte X25519-ML-KEM-768 ciphertext.")
+        rec_x_sk, rec_x_pk, rec_pq_dk = secret_key[:32], secret_key[32:64], secret_key[64:]
+        eph_x_pk, pq_ct = ciphertext[:32], ciphertext[32:]
+        x_ss = x25519_shared_secret(rec_x_sk, eph_x_pk)
+        pq_ss = self._mlkem.decapsulate(rec_pq_dk, pq_ct)
+        return hashlib.sha3_256(
+            b"X25519-MLKEM768-HYBRID-V1" + pq_ss + x_ss + eph_x_pk + rec_x_pk
+        ).digest()
 
 
 def hkdf_sha256(

@@ -17,6 +17,7 @@ import statistics
 import time
 from typing import Any
 
+from . import __version__
 from .agents import SovereignTriageRuntime
 from .audit_ledger import AuditLedger, LedgerTamperError
 from .pqc_envelope import EnvelopeAuthenticationError
@@ -27,7 +28,7 @@ SAMPLE_INCIDENT: dict[str, Any] = {
     "incident_summary": (
         "Regulated solvency filing gateway experienced p99 latency spike (248ms) "
         "on classical ECDHE-only TLS links carrying 10-year retention records for "
-        "auditor jane.doe@naic-example.org (ref SSN 123-45-6789, token sk-live99887766aabb). "
+        "auditor jane.doe@solvency-audit.example.org (ref SSN 123-45-6789, token sk-live99887766aabb). "
         "Assess HNDL post-quantum exposure, enforce PII redaction, and emit remediation plan."
     ),
     "telemetry": {
@@ -104,7 +105,7 @@ async def run_demo(*, benchmark_runs: int = 20, as_json: bool = False) -> dict[s
 
     summary: dict[str, Any] = {
         "runtime": {
-            "version": "1.0.0",
+            "version": __version__,
             "pqc_suite": bundle_res.sealed_bundle.pqc_envelope.suite_id,
             "kem_algorithm": runtime.envelope.kem.algorithm,
             "kem_provider": runtime.envelope.kem.provider_name,
@@ -157,7 +158,7 @@ def _print_executive_report(report: dict[str, Any]) -> None:
 
     bar = "=" * 78
     print(bar)
-    print(" SOVEREIGN PQC AGENT FABRIC v1.0.0 — MULTI-AGENT & FIPS 203 EXECUTION REPORT")
+    print(f" SOVEREIGN PQC AGENT FABRIC v{rt['version']} — MULTI-AGENT & FIPS 203 EXECUTION REPORT")
     print(bar)
     print(f" PQC Crypto Suite   : {rt['pqc_suite']}")
     print(f" KEM Engine         : {rt['kem_algorithm']} ({rt['kem_provider']}) | KeyID: {rt['key_id']}")

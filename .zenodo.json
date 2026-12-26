@@ -1,0 +1,21 @@
+{
+  "title": "Sovereign PQC Agent Fabric v1.1.0: Crypto-Agile Post-Quantum Multi-Agent & MCP Audit Runtime",
+  "upload_type": "software",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Kadiyala, Aditya",
+      "affiliation": "Independent Researcher"
+    }
+  ],
+  "description": "Zero-dependency Python 3.11-3.13 reference runtime uniting deterministic StateGraph + MCP JSON-RPC 2.0 multi-agent orchestration with RFC 7748 X25519 + NIST FIPS 203 ML-KEM-768 (\u00a77.2-validated) hybrid envelopes, dual FIPS 204 ML-DSA-65 + FIPS 205 SLH-DSA-SHAKE-128s signatures, and RFC 6962 Merkle audit ledgers.",
+  "keywords": [
+    "Post-Quantum Cryptography",
+    "NIST FIPS 203",
+    "NIST FIPS 204",
+    "NIST FIPS 205",
+    "ML-KEM-768",
+    "Model Context Protocol",
+    "Agentic AI Governance"
+  ]
+}

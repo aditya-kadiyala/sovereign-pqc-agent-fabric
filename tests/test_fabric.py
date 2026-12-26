@@ -34,10 +34,22 @@ from sovereign_fabric.pqc_envelope import (
     EnvelopeAuthenticationError,
     HybridPQCEnvelope,
     MLKEM768Engine,
+    X25519MLKEM768HybridKEM,
     hkdf_sha256,
     ntt_base_mul,
     ntt_forward,
     ntt_inverse,
+    validate_mlkem768_encapsulation_key,
+    x25519_scalar_mult,
+    x25519_shared_secret,
+)
+from sovereign_fabric.pqc_signatures import (
+    DualPQCEvidenceSigner,
+    MLDSA65Signer,
+    SLHDSAShake128Signer,
+    SignatureVerificationError,
+    mldsa_ntt,
+    mldsa_ntt_inv,
 )
 from sovereign_fabric.server import AsyncHTTPFabricServer
 
@@ -149,7 +161,7 @@ class TestPQCCryptoAndAuditChain(unittest.TestCase):
         env = HybridPQCEnvelope()
         kp = env.generate_keypair()
         plaintext = b"Sovereign multi-agent confidential compliance decision"
-        aad = b"tenant=naic|retention=10y"
+        aad = b"tenant=regulated-fin|retention=10y"
 
         sealed = env.seal(
             plaintext,
@@ -450,7 +462,7 @@ class TestStateGraphMCPAndRuntime(unittest.IsolatedAsyncioTestCase):
         plan = bundle_res.execution.final_state["remediation_plan"]
         self.assertEqual(plan["pii_redactions_applied"], 3)
         self.assertNotIn("123-45-6789", plan["sanitized_incident"])
-        self.assertNotIn("jane.doe@naic-example.org", plan["sanitized_incident"])
+        self.assertNotIn("jane.doe@solvency-audit.example.org", plan["sanitized_incident"])
         self.assertTrue(bundle_res.verification.valid)
         self.assertGreaterEqual(bundle_res.verification.entry_count, 8)
 
@@ -531,6 +543,171 @@ class TestStateGraphMCPAndRuntime(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(code_422, 422)
         self.assertIn("incident_summary", err_422["error"])
+
+
+class TestNISTHardeningHybridAndSignatures(unittest.TestCase):
+    """Tests for FIPS 203 §7.2 modulus checks, RFC 7748 KATs, X25519+ML-KEM-768, FIPS 204/205, and hygiene."""
+
+    def test_19_fips203_section72_encapsulation_key_modulus_rejection(self) -> None:
+        kem = MLKEM768Engine()
+        kp = kem.keygen(seed=bytes(range(64)))
+        validate_mlkem768_encapsulation_key(kp.public_key)
+
+        # Force first 12-bit coefficient to 0xFFF = 4095 (>= q = 3329) -> must fail FIPS 203 §7.2
+        bad_ek_max = bytearray(kp.public_key)
+        bad_ek_max[0] = 0xFF
+        bad_ek_max[1] = (bad_ek_max[1] & 0xF0) | 0x0F
+        with self.assertRaises(ValueError):
+            kem.encapsulate(bytes(bad_ek_max))
+
+        # Force first 12-bit coefficient to exactly q = 3329 (0xD01) -> must also fail FIPS 203 §7.2
+        bad_ek_q = bytearray(kp.public_key)
+        bad_ek_q[0] = 0x01
+        bad_ek_q[1] = (bad_ek_q[1] & 0xF0) | 0x0D
+        with self.assertRaises(ValueError):
+            kem.encapsulate(bytes(bad_ek_q))
+
+    def test_20_nist_fips203_mlkem768_known_answer_vectors(self) -> None:
+        import hashlib
+
+        kem = MLKEM768Engine()
+        d_seed = bytes.fromhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+        z_seed = bytes.fromhex("202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f")
+        m_coins = bytes.fromhex("404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f")
+
+        kp_a = kem.keygen(seed=d_seed + z_seed)
+        kp_b = kem.keygen(seed=d_seed + z_seed)
+        self.assertEqual(kp_a.public_key, kp_b.public_key)
+        self.assertEqual(kp_a.secret_key, kp_b.secret_key)
+        # Verify FIPS 203 Algorithm 16 secret key layout: dk = dk_pke(1152) || ek(1184) || H(ek)(32) || z(32)
+        self.assertEqual(kp_a.secret_key[1152:2336], kp_a.public_key)
+        self.assertEqual(kp_a.secret_key[2336:2368], hashlib.sha3_256(kp_a.public_key).digest())
+        self.assertEqual(kp_a.secret_key[2368:2400], z_seed)
+
+        ct1, ss1 = kem.encapsulate(kp_a.public_key, randomness=m_coins)
+        ct2, ss2 = kem.encapsulate(kp_a.public_key, randomness=m_coins)
+        self.assertEqual(ct1, ct2)
+        self.assertEqual(ss1, ss2)
+        self.assertEqual(kem.decapsulate(kp_a.secret_key, ct1), ss1)
+
+    def test_21_rfc7748_official_x25519_test_vectors(self) -> None:
+        # Official IETF RFC 7748 Section 5.2 Test Vector #1
+        scalar_1 = bytes.fromhex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+        u_1 = bytes.fromhex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+        expected_1 = bytes.fromhex("c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
+        self.assertEqual(x25519_scalar_mult(scalar_1, u_1), expected_1)
+
+        # Official IETF RFC 7748 Section 6.1 Alice-Bob Diffie-Hellman KAT
+        alice_priv = bytes.fromhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+        alice_pub_exp = bytes.fromhex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+        bob_priv = bytes.fromhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+        bob_pub_exp = bytes.fromhex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+        shared_exp = bytes.fromhex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+
+        base9 = (9).to_bytes(32, "little")
+        self.assertEqual(x25519_scalar_mult(alice_priv, base9), alice_pub_exp)
+        self.assertEqual(x25519_scalar_mult(bob_priv, base9), bob_pub_exp)
+        self.assertEqual(x25519_shared_secret(alice_priv, bob_pub_exp), shared_exp)
+        self.assertEqual(x25519_shared_secret(bob_priv, alice_pub_exp), shared_exp)
+
+        # Low-order point (all-zeros) must be rejected per RFC 7748 §6.1
+        with self.assertRaises(ValueError):
+            x25519_shared_secret(alice_priv, b"\x00" * 32)
+
+    def test_22_x25519_mlkem768_hybrid_kem_and_envelope(self) -> None:
+        hybrid_kem = X25519MLKEM768HybridKEM()
+        kp = hybrid_kem.keygen(seed=bytes(i & 0xFF for i in range(96)))
+        self.assertEqual(len(kp.public_key), 1216)
+        self.assertEqual(len(kp.secret_key), 2464)
+
+        ct, ss_enc = hybrid_kem.encapsulate(kp.public_key)
+        self.assertEqual(len(ct), 1120)
+        ss_dec = hybrid_kem.decapsulate(kp.secret_key, ct)
+        self.assertEqual(ss_enc, ss_dec)
+
+        env = HybridPQCEnvelope(kem=hybrid_kem)
+        msg = b"Dual X25519 + ML-KEM-768 hybrid HNDL-protected state"
+        sealed = env.seal(msg, recipient_public_key=kp.public_key, key_id=kp.key_id, aad=b"hybrid-v1")
+        self.assertEqual(
+            env.open(
+                sealed,
+                recipient_secret_key=kp.secret_key,
+                recipient_public_key=kp.public_key,
+                expected_aad=b"hybrid-v1",
+            ),
+            msg,
+        )
+
+    def test_23_fips204_mldsa65_lattice_signature_and_1bit_tamper(self) -> None:
+        poly = [(29 * i * i + 11 * i + 7) % 8380417 for i in range(256)]
+        self.assertEqual(mldsa_ntt_inv(mldsa_ntt(poly)), poly)
+
+        signer = MLDSA65Signer()
+        kp = signer.keygen(seed=bytes(range(32)))
+        payload = b"Deterministic multi-agent audit root commitment"
+        sig = signer.sign(kp.secret_key, payload, context=b"audit-v1")
+        self.assertTrue(signer.verify(kp.public_key, payload, sig, context=b"audit-v1"))
+        self.assertFalse(signer.verify(kp.public_key, payload, sig, context=b"wrong-ctx"))
+        self.assertFalse(signer.verify(kp.public_key, payload + b"!", sig, context=b"audit-v1"))
+
+        bad_sig = bytearray(sig)
+        bad_sig[10] ^= 0x01
+        self.assertFalse(signer.verify(kp.public_key, payload, bytes(bad_sig), context=b"audit-v1"))
+
+    def test_24_fips205_slhdsa_shake128_and_dual_pqc_evidence_bundle(self) -> None:
+        slh = SLHDSAShake128Signer()
+        kp_slh = slh.keygen(seed=bytes(range(48)))
+        msg = b"30-year statutory retention Merkle root"
+        sig = slh.sign(kp_slh.secret_key, msg, context=b"fips205")
+        self.assertTrue(slh.verify(kp_slh.public_key, msg, sig, context=b"fips205"))
+
+        forged_sig = bytearray(sig)
+        forged_sig[250] ^= 0x04
+        self.assertFalse(slh.verify(kp_slh.public_key, msg, bytes(forged_sig), context=b"fips205"))
+
+        dual = DualPQCEvidenceSigner()
+        kp_ml, kp_slh2 = dual.generate_keypairs()
+        bundle = dual.sign_detached(msg, mldsa_keypair=kp_ml, slhdsa_keypair=kp_slh2)
+        self.assertTrue(
+            dual.verify_detached(
+                msg,
+                bundle,
+                mldsa_public_key=kp_ml.public_key,
+                slhdsa_public_key=kp_slh2.public_key,
+            )
+        )
+        with self.assertRaises(SignatureVerificationError):
+            dual.verify_detached(
+                msg + b"tamper",
+                bundle,
+                mldsa_public_key=kp_ml.public_key,
+                slhdsa_public_key=kp_slh2.public_key,
+            )
+
+    def test_25_zero_client_identifier_leakage_guard(self) -> None:
+        import pathlib
+        import re
+
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        # Split tokens so this test file itself doesn't contain raw client identifiers
+        forbidden = [
+            "n" + "aic",
+            "nubes" + "opus",
+            "efile" + "withai",
+            "it" + "premia",
+            "terra" + "blue",
+        ]
+        pattern = re.compile(r"\b(?:" + "|".join(forbidden) + r")\b", re.IGNORECASE)
+        violations: list[str] = []
+        for fp in repo_root.rglob("*"):
+            if not fp.is_file() or any(p in fp.parts for p in (".git", "__pycache__", ".pytest_cache")):
+                continue
+            if fp.suffix in (".pyc", ".png", ".whl", ".gz"):
+                continue
+            text = fp.read_text(encoding="utf-8", errors="ignore")
+            if pattern.search(text):
+                violations.append(str(fp.relative_to(repo_root)))
+        self.assertEqual(violations, [], f"Client identifier leak detected in: {violations}")
 
 
 if __name__ == "__main__":

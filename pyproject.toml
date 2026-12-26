@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sovereign-pqc-agent-fabric"
-version = "1.0.0"
+version = "1.1.0"
 description = "Sovereign Multi-Agent StateGraph Orchestration, MCP JSON-RPC Runtime, and NIST FIPS 203 (ML-KEM-768) Post-Quantum Crypto-Agile Audit Fabric"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use Sovereign PQC Agent Fabric in research or enterprise evaluation, please cite it using these metadata."
+title: "Sovereign PQC Agent Fabric: Deterministic Multi-Agent StateGraph Governance with Hybrid X25519+ML-KEM-768 and Dual FIPS 204/205 Audit Ledgers"
+version: "1.1.0"
+date-released: "2026-12-26"
+license: MIT
+authors:
+  - family-names: "Kadiyala"
+    given-names: "Aditya"
+repository-code: "https://github.com/aditya-kadiyala/sovereign-pqc-agent-fabric"
+keywords:
+  - post-quantum-cryptography
+  - ml-kem-768
+  - ml-dsa-65
+  - slh-dsa
+  - model-context-protocol
+  - multi-agent-systems
+  - merkle-tree

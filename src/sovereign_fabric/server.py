@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import __version__
 from .agents import SovereignTriageRuntime
 from .audit_ledger import AuditLedger, LedgerTamperError, SealedAuditBundle
 from .pqc_envelope import EnvelopeAuthenticationError, SUITE_ID_HYBRID_MLKEM768
@@ -50,7 +51,7 @@ class SovereignFabricService:
             return 200, {
                 "status": "healthy",
                 "service": "sovereign-pqc-agent-fabric",
-                "version": "1.0.0",
+                "version": __version__,
                 "pqc_suite": SUITE_ID_HYBRID_MLKEM768,
                 "kem_algorithm": self.runtime.envelope.kem.algorithm,
                 "kem_provider": self.runtime.envelope.kem.provider_name,

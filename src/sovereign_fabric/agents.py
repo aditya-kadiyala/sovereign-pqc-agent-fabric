@@ -51,7 +51,7 @@ ENTERPRISE_POLICY_CORPUS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
-        "doc_id": "POL-REG-NAIC-01",
+        "doc_id": "POL-REG-FIN-01",
         "title": "Financial Regulatory Lineage & Deterministic Calculation Guardrail",
         "domain": "regulatory_solvency",
         "text": (

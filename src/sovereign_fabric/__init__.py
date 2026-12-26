@@ -24,10 +24,23 @@ from .pqc_envelope import (
     KEMKeyPair,
     MLKEM768Engine,
     PQCSealedPayload,
+    X25519MLKEM768HybridKEM,
     hkdf_sha256,
+    validate_mlkem768_encapsulation_key,
+    x25519_keygen,
+    x25519_scalar_mult,
+    x25519_shared_secret,
+)
+from .pqc_signatures import (
+    DetachedPQCSignatureBundle,
+    DualPQCEvidenceSigner,
+    MLDSA65Signer,
+    SLHDSAShake128Signer,
+    SignatureKeyPair,
+    SignatureVerificationError,
 )
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "AuditEntry",
@@ -35,6 +48,8 @@ __all__ = [
     "CircuitBreaker",
     "CircuitBreakerOpenError",
     "CircuitState",
+    "DetachedPQCSignatureBundle",
+    "DualPQCEvidenceSigner",
     "EnvelopeAuthenticationError",
     "ExecutionResult",
     "HybridPQCEnvelope",
@@ -43,12 +58,21 @@ __all__ = [
     "LedgerVerificationReport",
     "MCPToolDefinition",
     "MCPToolRegistry",
+    "MLDSA65Signer",
     "MLKEM768Engine",
     "MaxCyclesExceededError",
     "PQCSealedPayload",
     "RetryPolicy",
+    "SLHDSAShake128Signer",
     "SealedAuditBundle",
+    "SignatureKeyPair",
+    "SignatureVerificationError",
     "StateGraph",
     "TraceEvent",
+    "X25519MLKEM768HybridKEM",
     "hkdf_sha256",
+    "validate_mlkem768_encapsulation_key",
+    "x25519_keygen",
+    "x25519_scalar_mult",
+    "x25519_shared_secret",
 ]
