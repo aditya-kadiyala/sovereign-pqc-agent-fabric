@@ -741,7 +741,7 @@ class TestNISTHardeningHybridAndSignatures(unittest.TestCase):
             all(r["status"] == "NON_COMPLIANT_OVERDUE" for r in cbom["regulatory_compliance_matrix"])
         )
 
-    def test_27_cbom_verifies_self_repository_12_jurisdiction_compliance(self) -> None:
+    def test_27_cbom_verifies_self_repository_16_jurisdiction_compliance(self) -> None:
         import pathlib
 
         repo_root = pathlib.Path(__file__).resolve().parents[1]
@@ -749,7 +749,7 @@ class TestNISTHardeningHybridAndSignatures(unittest.TestCase):
         cbom = build_cyclonedx_cbom("sovereign-pqc-agent-fabric", findings, as_of="2026-12-26")
         props = {p["name"]: p["value"] for p in cbom["metadata"]["properties"]}
         self.assertEqual(props["cbom:quantum_vulnerable_findings"], "0")
-        self.assertEqual(props["cbom:jurisdictions_evaluated"], "12")
+        self.assertEqual(props["cbom:jurisdictions_evaluated"], "16")
         self.assertGreater(int(props["cbom:pqc_ready_findings"]), 0)
         self.assertTrue(
             all(r["status"] == "COMPLIANT" for r in cbom["regulatory_compliance_matrix"])
@@ -771,6 +771,28 @@ class TestNISTHardeningHybridAndSignatures(unittest.TestCase):
         self.assertEqual(len(doc["regulatory_compliance_matrix"]), 1)
         self.assertEqual(doc["regulatory_compliance_matrix"][0]["code"], "US-CNSA2")
         self.assertEqual(doc["regulatory_compliance_matrix"][0]["status"], "COMPLIANT")
+
+    def test_30_cbom_apac_and_eu_16_jurisdiction_and_sm2_aigis_detection(self) -> None:
+        import tempfile
+        from sovereign_fabric.cbom import evaluate_jurisdiction_compliance
+
+        codes = {m.code for m in GLOBAL_PQC_MANDATES}
+        self.assertEqual(len(codes), 16)
+        for expected in ("IN-CII", "SG-MAS", "CN-OSCCA", "TW-NICS", "ES-CCN", "NL-AIVD", "JP-GOV", "KR-NIS"):
+            self.assertIn(expected, codes)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = f"{tmp}/apac_crypto.py"
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write('legacy_cn = "GM_SM2"\npqc_cn = "Aigis-Enc"\npqc_kr = "SMAUG-T"\n')
+            findings = scan_path_for_cbom(tmp)
+            self.assertTrue(any(f.rule_id == "CBOM-ASYM-ECC" and f.quantum_vulnerable for f in findings))
+            self.assertGreaterEqual(sum(1 for f in findings if f.rule_id == "CBOM-PQC-READY"), 2)
+            in_row = evaluate_jurisdiction_compliance(findings, as_of="2026-12-26", jurisdiction_filter="IN-CII")
+            cn_row = evaluate_jurisdiction_compliance(findings, as_of="2026-12-26", jurisdiction_filter="CN-OSCCA")
+            self.assertEqual(in_row[0]["critical_cutoff_date"], "2029-12-31")
+            self.assertEqual(cn_row[0]["critical_cutoff_date"], "2030-12-31")
+            self.assertEqual(in_row[0]["status"], "ACTION_REQUIRED_BEFORE_CUTOFF")
 
 class TestAsyncCBOMHTTP(unittest.IsolatedAsyncioTestCase):
     """Async HTTP/1.1 wire integration test for POST /v1/cbom/scan."""

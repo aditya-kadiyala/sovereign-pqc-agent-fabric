@@ -1,12 +1,12 @@
-"""Zero-Dependency CycloneDX 1.6 Cryptographic Bill of Materials (CBOM) & 12-Jurisdiction PQC Compliance Engine.
+"""Zero-Dependency CycloneDX 1.6 Cryptographic Bill of Materials (CBOM) & 16-Jurisdiction PQC Compliance Engine.
 
 Scans repositories, source trees, and TLS/service configurations for quantum-vulnerable
-asymmetric primitives (RSA, ECDSA, ECDH, classical Ed25519/X25519, FFDH, DSA), broken
+asymmetric primitives (RSA, ECDSA, ECDH, SM2/SM9, classical Ed25519/X25519, FFDH, DSA), broken
 classical digests (MD5, SHA-1), deprecated transport protocols (TLS 1.0/1.1), and
-NIST/allied post-quantum primitives (FIPS 203 ML-KEM, FIPS 204 ML-DSA, FIPS 205 SLH-DSA,
-draft FIPS 206 FN-DSA/FALCON, HQC, FrodoKEM, Classic McEliece, KpqC SMAUG-T/HAETAE).
+NIST/allied/APAC post-quantum primitives (FIPS 203 ML-KEM, FIPS 204 ML-DSA, FIPS 205 SLH-DSA,
+draft FIPS 206 FN-DSA/FALCON, HQC, FrodoKEM, Classic McEliece, KpqC SMAUG-T/HAETAE, NGCC Aigis/LAC).
 
-Evaluates findings against 12 binding sovereign post-quantum cryptography mandates:
+Evaluates findings against 16 binding sovereign post-quantum cryptography mandates:
 - US-CNSA2 (NSA CNSA 2.0 new acquisition gate: 2027-01-01; full cutover: 2033-12-31)
 - FR-ANSSI (France ANSSI PQC visa rules: 2027-01-01; full disallowance: 2035-12-31)
 - IN-CII   (India DST/TEC CII PQC roadmap: 2029-12-31; full disallowance: 2033-12-31)
@@ -14,7 +14,11 @@ Evaluates findings against 12 binding sovereign post-quantum cryptography mandat
 - AU-ASD   (Australia ASD Information Security Manual: 2030-12-31)
 - DE-BSI   (Germany BSI TR-02102-1 & KRITIS/NIS2: 2030-12-31; full: 2035-12-31)
 - EU-NIS2  (European Union NIS Cooperation Group PQC Roadmap: 2030-12-31; full: 2035-12-31)
+- ES-CCN   (Spain CCN-STIC National Cryptologic Transition Guide: 2030-12-31; full: 2035-12-31)
+- NL-AIVD  (Netherlands AIVD/NBV & NCSC-NL PQC Migration Handbook: 2030-12-31; full: 2035-12-31)
 - US-NIST  (United States NIST IR 8547 / OMB M-23-02: 2030-12-31; disallowed: 2035-12-31)
+- CN-OSCCA (China OSCCA Commercial Crypto & NGCC PQC + QKD CNI Dual-Track: 2030-12-31; full: 2035-12-31)
+- TW-NICS  (Taiwan MODA/NICS Govt & Semiconductor CNI PQC Master Plan: 2030-12-31; full: 2035-12-31)
 - UK-NCSC  (United Kingdom NCSC 3-Phase PQC Timelines: 2031-03-31; full: 2035-03-31)
 - JP-GOV   (Japan Digital Agency PQC Task Force & CRYPTREC: 2031-12-31; full: 2035-12-31)
 - KR-NIS   (South Korea NIS/MSIT National PQC Master Plan & KpqC: 2031-12-31; full: 2035-12-31)
@@ -90,7 +94,23 @@ GLOBAL_PQC_MANDATES: tuple[PQCJurisdictionMandate, ...] = (
         "2030-12-31", "2035-12-31", True,
     ),
     PQCJurisdictionMandate(
+        "ES-CCN", "Spain (National Security)", "CCN-STIC National Cryptologic Transition Guide",
+        "2030-12-31", "2035-12-31", True,
+    ),
+    PQCJurisdictionMandate(
+        "NL-AIVD", "Netherlands (State & CNI)", "AIVD / NBV & NCSC-NL PQC Migration Handbook",
+        "2030-12-31", "2035-12-31", True,
+    ),
+    PQCJurisdictionMandate(
         "US-NIST", "United States (Federal Civilian)", "NIST IR 8547 / OMB M-23-02",
+        "2030-12-31", "2035-12-31", True,
+    ),
+    PQCJurisdictionMandate(
+        "CN-OSCCA", "China (Commercial Crypto & CNI)", "OSCCA Commercial Crypto Regs & NGCC PQC + QKD Dual-Track",
+        "2030-12-31", "2035-12-31", True,
+    ),
+    PQCJurisdictionMandate(
+        "TW-NICS", "Taiwan (Govt & Semiconductor CNI)", "MODA / NICS National PQC Transition Master Plan",
         "2030-12-31", "2035-12-31", True,
     ),
     PQCJurisdictionMandate(
@@ -125,13 +145,13 @@ _RULES: tuple[tuple[str, str, str, bool, str, str, str, re.Pattern[str]], ...] =
     ),
     (
         "CBOM-ASYM-ECC",
-        "ECDSA/ECDH",
+        "ECDSA/ECDH/SM2",
         "elliptic-curve-asymmetric",
         True,
-        "2027-01-01 (US CNSA 2.0 / FR ANSSI) | 2029-12-31 (IN/SG CII) | 2030-12-31 (NIST IR 8547)",
+        "2027-01-01 (US CNSA 2.0 / FR ANSSI) | 2029-12-31 (IN/SG CII) | 2030-12-31 (NIST/EU/OSCCA)",
         "HIGH",
         "X25519MLKEM768 hybrid KEM or ML-DSA-65 + SLH-DSA-SHAKE-128s dual signatures",
-        re.compile(r"\b(?:ec\.generate_private_key|SECP256R1|SECP384R1|prime256v1|secp256k1|ES256|ES384|ECDHE-RSA|ECDHE-ECDSA)\b"),
+        re.compile(r"\b(?:ec\.generate_private_key|SECP256R1|SECP384R1|prime256v1|secp256k1|ES256|ES384|ECDHE-RSA|ECDHE-ECDSA|SM2_encrypt|SM2_sign|GM_SM2|SM9_sign)\b"),
     ),
     (
         "CBOM-ASYM-ED25519",
@@ -185,7 +205,7 @@ _RULES: tuple[tuple[str, str, str, bool, str, str, str, re.Pattern[str]], ...] =
             r"\b(?:ML-KEM-512|ML-KEM-768|ML-KEM-1024|ML-DSA-44|ML-DSA-65|ML-DSA-87|"
             r"SLH-DSA-SHAKE-128|SLH-DSA-SHAKE-128s|SLH-DSA-SHA2-128s|FN-DSA-512|FN-DSA-1024|"
             r"FALCON-512|FALCON-1024|HQC-128|HQC-192|HQC-256|X25519-ML-KEM-768|X25519MLKEM768|"
-            r"FrodoKEM-976|FrodoKEM-1344|Classic-McEliece|SMAUG-T|HAETAE)\b"
+            r"FrodoKEM-976|FrodoKEM-1344|Classic-McEliece|SMAUG-T|HAETAE|Aigis-Enc|Aigis-Sig|LAC-256)\b"
         ),
     ),
 )
