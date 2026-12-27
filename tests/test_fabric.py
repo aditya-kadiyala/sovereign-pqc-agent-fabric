@@ -794,6 +794,92 @@ class TestNISTHardeningHybridAndSignatures(unittest.TestCase):
             self.assertEqual(cn_row[0]["critical_cutoff_date"], "2030-12-31")
             self.assertEqual(in_row[0]["status"], "ACTION_REQUIRED_BEFORE_CUTOFF")
 
+    def test_31_cnsa2_category5_mlkem1024_geometry_fo_rejection_and_modulus_check(self) -> None:
+        from sovereign_fabric.pqc_envelope import (
+            HybridPQCEnvelope,
+            MLKEM1024Engine,
+            validate_mlkem1024_encapsulation_key,
+        )
+
+        kem = MLKEM1024Engine()
+        kp = kem.keygen(seed=bytes((i * 7 + 3) & 0xFF for i in range(64)))
+        self.assertEqual(len(kp.public_key), 1568)
+        self.assertEqual(len(kp.secret_key), 3168)
+
+        ct, ss_enc = kem.encapsulate(kp.public_key, randomness=bytes(range(32)))
+        self.assertEqual(len(ct), 1568)
+        self.assertEqual(len(ss_enc), 32)
+        ss_dec = kem.decapsulate(kp.secret_key, ct)
+        self.assertEqual(ss_enc, ss_dec)
+
+        # Fujisaki-Okamoto implicit rejection on 1-bit ciphertext mutation
+        bad_ct = bytearray(ct)
+        bad_ct[500] ^= 0x01
+        ss_rej = kem.decapsulate(kp.secret_key, bytes(bad_ct))
+        self.assertNotEqual(ss_rej, ss_enc)
+
+        # FIPS 203 §7.2 modulus rejection on >= 3329 coefficient (0xFFF = 4095)
+        forged_ek = bytearray(kp.public_key)
+        forged_ek[0] = 0xFF
+        forged_ek[1] = (forged_ek[1] & 0xF0) | 0x0F
+        with self.assertRaises(ValueError):
+            validate_mlkem1024_encapsulation_key(bytes(forged_ek))
+
+        # Full CNSA 2.0 envelope seal/open + 1-bit tamper rejection
+        env = HybridPQCEnvelope(kem)
+        sealed = env.seal(b"Top-Secret NSS CNSA 2.0 Audit Root", recipient_public_key=kp.public_key, key_id=kp.key_id, aad=b"NSS-L5")
+        self.assertEqual(sealed.kem_algorithm, "ML-KEM-1024")
+        self.assertEqual(
+            env.open(sealed, recipient_secret_key=kp.secret_key, recipient_public_key=kp.public_key, expected_aad=b"NSS-L5"),
+            b"Top-Secret NSS CNSA 2.0 Audit Root",
+        )
+
+    def test_32_cnsa2_category5_mldsa87_signature_and_dual_bundle(self) -> None:
+        from sovereign_fabric.pqc_signatures import DualPQCEvidenceSigner, MLDSA87Signer
+
+        sig87 = MLDSA87Signer()
+        kp = sig87.keygen(seed=bytes((i * 11 + 5) & 0xFF for i in range(32)))
+        msg = b"CNSA 2.0 Category-5 NSS Merkle Audit Commitment"
+        sig = sig87.sign(kp.secret_key, msg, context=b"cnsa2-v1")
+        self.assertTrue(sig87.verify(kp.public_key, msg, sig, context=b"cnsa2-v1"))
+        self.assertFalse(sig87.verify(kp.public_key, msg, sig, context=b"wrong-ctx"))
+
+        tampered_sig = bytearray(sig)
+        tampered_sig[120] ^= 0x02
+        self.assertFalse(sig87.verify(kp.public_key, msg, bytes(tampered_sig), context=b"cnsa2-v1"))
+
+        dual_cnsa2 = DualPQCEvidenceSigner(mldsa=sig87)
+        kp_ml87, kp_slh = dual_cnsa2.generate_keypairs()
+        bundle = dual_cnsa2.sign_detached(msg, mldsa_keypair=kp_ml87, slhdsa_keypair=kp_slh)
+        self.assertIn("MLDSA87", bundle.suite_id)
+        self.assertTrue(
+            dual_cnsa2.verify_detached(msg, bundle, mldsa_public_key=kp_ml87.public_key, slhdsa_public_key=kp_slh.public_key)
+        )
+
+    def test_33_cli_cnsa2_strict_end_to_end_multi_agent_workflow(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from sovereign_fabric.cli import main as cli_main
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli_main(["--demo", "--cnsa2-strict", "--benchmark", "2", "--json"])
+        self.assertEqual(rc, 0)
+        report = json.loads(buf.getvalue())
+        self.assertEqual(report["runtime"]["kem_algorithm"], "ML-KEM-1024")
+        self.assertTrue(report["audit_and_pqc_security"]["pqc_bundle_verified"])
+        self.assertTrue(report["audit_and_pqc_security"]["ciphertext_1bit_flip_rejected"])
+
+    def test_34_cbom_recognizes_cnsa2_mlkem1024_and_mldsa87_as_pqc_ready(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(f"{tmp}/nss_policy.yaml", "w", encoding="utf-8") as fh:
+                fh.write("kem: ML-KEM-1024\nsignature: ML-DSA-87\n")
+            findings = scan_path_for_cbom(tmp)
+            self.assertEqual(len(findings), 2)
+            self.assertTrue(all(f.rule_id == "CBOM-PQC-READY" and not f.quantum_vulnerable for f in findings))
+
 class TestAsyncCBOMHTTP(unittest.IsolatedAsyncioTestCase):
     """Async HTTP/1.1 wire integration test for POST /v1/cbom/scan."""
 

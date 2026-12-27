@@ -1,6 +1,6 @@
-# Sovereign PQC Agent Fabric (`v1.3.0`)
+# Sovereign PQC Agent Fabric (`v1.4.0`)
 
-**Sovereign Multi-Agent StateGraph Orchestration, Model Context Protocol (MCP) JSON-RPC 2.0 Runtime, NIST FIPS 203/204/205 (`X25519 + ML-KEM-768`, `ML-DSA-65`, `SLH-DSA-SHAKE-128s`) Post-Quantum Audit Fabric, and 16-Jurisdiction CycloneDX 1.6 `CBOM` Scanner.**
+**Sovereign Multi-Agent StateGraph Orchestration, Model Context Protocol (MCP) JSON-RPC 2.0 Runtime, Strict NSA `CNSA 2.0` Category-5 (`ML-KEM-1024`, `ML-DSA-87`) + Hybrid NIST FIPS 203/204/205 (`X25519 + ML-KEM-768`, `ML-DSA-65`, `SLH-DSA-SHAKE-128s`) Post-Quantum Audit Fabric, and 16-Jurisdiction CycloneDX 1.6 `CBOM` Scanner.**
 
 ![Sovereign PQC Agent Fabric Architecture](docs/architecture.svg)
 
@@ -24,8 +24,8 @@ Regulated enterprise systems across **financial services, insurance solvency rep
 | **Async StateGraph Engine** | [`src/sovereign_fabric/graph.py`](src/sovereign_fabric/graph.py) | Typed DAG & bounded cyclic state-machine orchestration (`max_steps` loop protection), concurrent `asyncio.gather` fan-out/fan-in with deterministic state reducers, per-node exponential backoff `RetryPolicy`, `CircuitBreaker` (`CLOSED → OPEN → HALF_OPEN`), and SHA-256 `replay_fingerprint` trace digests. |
 | **MCP JSON-RPC 2.0 Registry** | [`src/sovereign_fabric/mcp_registry.py`](src/sovereign_fabric/mcp_registry.py) | Full JSON-RPC 2.0 protocol dispatcher (`initialize`, `ping`, `tools/list`, `tools/call`) with Draft 2020-12 JSON Schema argument validation (`-32602` on schema violation), read-only policy annotations, and per-tool latency telemetry. |
 | **Enterprise Triage Agents** | [`src/sovereign_fabric/agents.py`](src/sovereign_fabric/agents.py) | `Planner → [HybridRetriever \|\| ToolExecutor] → Verifier → Critic` workflow combining embedded **BM25 + 64-dim hashed cosine vector hybrid search**, deterministic SLA/HNDL anomaly scoring, zero-trust PII scrubbing, and bounded cyclic evidence refinement. |
-| **NIST FIPS 203 & X25519 Hybrid Envelope** | [`src/sovereign_fabric/pqc_envelope.py`](src/sovereign_fabric/pqc_envelope.py) | Crypto-agile `KEMProvider` interface with `liboqs` native detection, pure-Python **Module-LWE Lattice KEM** ($\mathbb{Z}_{3329}[X]/(X^{256}+1)$, $k=3$, 7-layer NTT, **FIPS 203 §7.2 `ByteDecode_12` modulus check**, Fujisaki-Okamoto IND-CCA2 implicit rejection), **RFC 7748 `X25519` + `ML-KEM-768` composite hybrid KEM (`X25519MLKEM768HybridKEM`)**, **RFC 5869 `HKDF-SHA256`**, and **Encrypt-then-MAC**. |
-| **NIST FIPS 204 & 205 Dual Signatures** | [`src/sovereign_fabric/pqc_signatures.py`](src/sovereign_fabric/pqc_signatures.py) | Dual-assumption post-quantum detached signatures combining **NIST FIPS 204 `ML-DSA-65`** ($\mathbb{Z}_{8380417}[X]/(X^{256}+1)$, 8-layer NTT, Fiat-Shamir with Aborts) and **NIST FIPS 205 `SLH-DSA-SHAKE-128s`** (stateless WOTS+ / FORS / Merkle hypertree over `SHAKE-256`) via `DualPQCEvidenceSigner`. |
+| **NIST FIPS 203 (`ML-KEM-768` / `ML-KEM-1024`) & X25519 Hybrid Envelope** | [`src/sovereign_fabric/pqc_envelope.py`](src/sovereign_fabric/pqc_envelope.py) | Crypto-agile `KEMProvider` interface with `liboqs` native detection, pure-Python **Module-LWE Lattice KEMs** for both **Category-3 `ML-KEM-768`** ($k=3$) and **strict NSA `CNSA 2.0` Category-5 `ML-KEM-1024`** ($k=4, d_u=11, d_v=5$, `ek=1568B, dk=3168B, ct=1568B`, `--cnsa2-strict`), **FIPS 203 §7.2 `ByteDecode_12` modulus checks**, Fujisaki-Okamoto IND-CCA2 implicit rejection, **RFC 7748 `X25519` + `ML-KEM-768` hybrid KEM**, **RFC 5869 `HKDF-SHA256`**, and **Encrypt-then-MAC**. |
+| **NIST FIPS 204 (`ML-DSA-65` / `ML-DSA-87`) & 205 Dual Signatures** | [`src/sovereign_fabric/pqc_signatures.py`](src/sovereign_fabric/pqc_signatures.py) | Dual-assumption post-quantum detached signatures combining **Category-3 `ML-DSA-65`** or **strict NSA `CNSA 2.0` Category-5 `ML-DSA-87`** ($k=8, l=7, \eta=2, \tau=60$, $\mathbb{Z}_{8380417}[X]/(X^{256}+1)$) with **NIST FIPS 205 `SLH-DSA-SHAKE-128s`** via `DualPQCEvidenceSigner`. |
 | **Tamper-Evident Audit Ledger** | [`src/sovereign_fabric/audit_ledger.py`](src/sovereign_fabric/audit_ledger.py) | Append-only canonical SHA-256 hash chain (`prev_hash` linkage from genesis) + **RFC 6962 domain-separated binary Merkle tree root** (`0x00` leaf / `0x01` internal node prefixes) sealed inside an `ML-KEM-768` envelope. Any 1-bit flip in ciphertext, AAD, or historical ledger entries triggers immediate deterministic rejection. |
 | **CycloneDX 1.6 CBOM & 16-Country Mandate Engine** | [`src/sovereign_fabric/cbom.py`](src/sovereign_fabric/cbom.py) | Zero-dependency Cryptographic Bill of Materials (`CBOM`) scanner auditing source & TLS configs (incl. `SM2`/`SM9` & `KpqC`/`NGCC` candidates) against **16 sovereign PQC cutoffs** (`US-CNSA2`, `FR-ANSSI`, `IN-CII`, `SG-MAS`, `AU-ASD`, `DE-BSI`, `EU-NIS2`, `ES-CCN`, `NL-AIVD`, `US-NIST`, `CN-OSCCA`, `TW-NICS`, `UK-NCSC`, `JP-GOV`, `KR-NIS`, `CA-CCCS`) via `--cbom` CLI and `POST /v1/cbom/scan`. |
 | **Async HTTP / ASGI Service & CLI** | [`src/sovereign_fabric/server.py`](src/sovereign_fabric/server.py), [`src/sovereign_fabric/cli.py`](src/sovereign_fabric/cli.py) | Zero-dependency `asyncio` HTTP/1.1 service (`/health`, `/mcp`, `/v1/triage`, `/v1/audit/verify`, `/v1/cbom/scan`), optional `create_fastapi_app()` ASGI factory, and an end-to-end CLI benchmark & adversarial tamper-proof runner. |
@@ -53,7 +53,7 @@ Sample measured performance on Apple Silicon (`Python 3.13.3`, pure-Python NTT `
 PYTHONPATH=src python3 -m sovereign_fabric.cli --cbom . --cbom-as-of 2026-12-26
 ```
 
-### 3. Run the Automated Test Suite (`30` Unit, NIST/RFC KAT, CBOM & Integration Tests)
+### 3. Run the Automated Test Suite (`34` Unit, NIST/RFC KAT, CNSA 2.0 Level-5, CBOM & Integration Tests)
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
@@ -122,7 +122,7 @@ sovereign-pqc-agent-fabric/
 │       ├── server.py             # Zero-dep AsyncIO HTTP/1.1 Server + FastAPI ASGI Factory
 │       └── cli.py                # End-to-End Demo, Tamper Simulator & Throughput Benchmark
 └── tests/
-    └── test_fabric.py            # 30 unit, NIST/RFC KAT, CBOM & integration tests (100% pass, zero external deps)
+    └── test_fabric.py            # 34 unit, NIST/RFC KAT, CNSA 2.0 Level-5, CBOM & integration tests (100% pass)
 ```
 
 ---

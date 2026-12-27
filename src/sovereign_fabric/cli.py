@@ -21,7 +21,7 @@ from . import __version__
 from .agents import SovereignTriageRuntime
 from .audit_ledger import AuditLedger, LedgerTamperError
 from .cbom import build_cyclonedx_cbom, scan_path_for_cbom
-from .pqc_envelope import EnvelopeAuthenticationError
+from .pqc_envelope import EnvelopeAuthenticationError, HybridPQCEnvelope, MLKEM1024Engine
 from .server import AsyncHTTPFabricServer
 
 SAMPLE_INCIDENT: dict[str, Any] = {
@@ -49,10 +49,11 @@ def _flip_single_bit_in_b64(b64_str: str) -> str:
     return base64.b64encode(bytes(raw)).decode("ascii")
 
 
-async def run_demo(*, benchmark_runs: int = 20, as_json: bool = False) -> dict[str, Any]:
+async def run_demo(*, benchmark_runs: int = 20, as_json: bool = False, cnsa2_strict: bool = False) -> dict[str, Any]:
     """Execute end-to-end multi-agent workflow, PQC seal, tamper attack test, and benchmark."""
     t_keygen_0 = time.perf_counter()
-    runtime = SovereignTriageRuntime()
+    envelope = HybridPQCEnvelope(MLKEM1024Engine()) if cnsa2_strict else HybridPQCEnvelope()
+    runtime = SovereignTriageRuntime(envelope=envelope)
     keygen_ms = (time.perf_counter() - t_keygen_0) * 1000.0
     assert runtime.keypair is not None
 
@@ -231,6 +232,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080)")
     parser.add_argument(
+        "--cnsa2-strict",
+        action="store_true",
+        help="Enforce NSA CNSA 2.0 Category-5 NSS suite (ML-KEM-1024, k=4) instead of default ML-KEM-768",
+    )
+    parser.add_argument(
         "--cbom",
         metavar="PATH",
         help="Scan a file or repository and emit a CycloneDX 1.6 CBOM + 12-jurisdiction PQC matrix",
@@ -267,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # Default to demo when --demo is passed or no sub-flag is given
-    asyncio.run(run_demo(benchmark_runs=max(1, args.benchmark), as_json=args.json))
+    asyncio.run(run_demo(benchmark_runs=max(1, args.benchmark), as_json=args.json, cnsa2_strict=args.cnsa2_strict))
     return 0
 
 

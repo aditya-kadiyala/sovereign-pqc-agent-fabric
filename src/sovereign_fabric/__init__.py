@@ -30,10 +30,12 @@ from .pqc_envelope import (
     EnvelopeAuthenticationError,
     HybridPQCEnvelope,
     KEMKeyPair,
+    MLKEM1024Engine,
     MLKEM768Engine,
     PQCSealedPayload,
     X25519MLKEM768HybridKEM,
     hkdf_sha256,
+    validate_mlkem1024_encapsulation_key,
     validate_mlkem768_encapsulation_key,
     x25519_keygen,
     x25519_scalar_mult,
@@ -43,12 +45,13 @@ from .pqc_signatures import (
     DetachedPQCSignatureBundle,
     DualPQCEvidenceSigner,
     MLDSA65Signer,
+    MLDSA87Signer,
     SLHDSAShake128Signer,
     SignatureKeyPair,
     SignatureVerificationError,
 )
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 __all__ = [
     "AuditEntry",
@@ -69,6 +72,8 @@ __all__ = [
     "MCPToolDefinition",
     "MCPToolRegistry",
     "MLDSA65Signer",
+    "MLDSA87Signer",
+    "MLKEM1024Engine",
     "MLKEM768Engine",
     "MaxCyclesExceededError",
     "PQCJurisdictionMandate",
@@ -85,6 +90,7 @@ __all__ = [
     "evaluate_jurisdiction_compliance",
     "hkdf_sha256",
     "scan_path_for_cbom",
+    "validate_mlkem1024_encapsulation_key",
     "validate_mlkem768_encapsulation_key",
     "x25519_keygen",
     "x25519_scalar_mult",

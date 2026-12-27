@@ -155,23 +155,29 @@ def _rej_ntt_poly(rho: bytes, r_idx: int, c_idx: int) -> list[int]:
     return out
 
 
-def _sample_eta_poly(sigma: bytes, nonce: int) -> list[int]:
-    """Rejection sample coefficients in [-MLDSA_ETA, MLDSA_ETA] from SHAKE-256."""
+def _sample_eta_poly(sigma: bytes, nonce: int, eta: int = MLDSA_ETA) -> list[int]:
+    """Rejection sample coefficients in [-eta, eta] from SHAKE-256."""
     xof = hashlib.shake_256(sigma + nonce.to_bytes(2, "little"))
     buf = xof.digest(512)
     out: list[int] = []
     pos = 0
-    bound = 2 * MLDSA_ETA + 1  # 9 -> accept nibbles < 9
+    bound = 2 * eta + 1
     while len(out) < MLDSA_N:
         if pos >= len(buf):
             buf = xof.digest(len(buf) * 2)
         b = buf[pos]
         pos += 1
         t0, t1 = b & 0x0F, b >> 4
-        if t0 < bound:
-            out.append((MLDSA_ETA - t0) % MLDSA_Q)
-        if t1 < bound and len(out) < MLDSA_N:
-            out.append((MLDSA_ETA - t1) % MLDSA_Q)
+        if eta == 2:
+            if t0 < 15:
+                out.append((2 - (t0 % 5)) % MLDSA_Q)
+            if t1 < 15 and len(out) < MLDSA_N:
+                out.append((2 - (t1 % 5)) % MLDSA_Q)
+        else:
+            if t0 < bound:
+                out.append((eta - t0) % MLDSA_Q)
+            if t1 < bound and len(out) < MLDSA_N:
+                out.append((eta - t1) % MLDSA_Q)
     return out
 
 
@@ -187,14 +193,14 @@ def _expand_mask_poly(rho_prime: bytes, kappa: int) -> list[int]:
     return out
 
 
-def _sample_in_ball(c_tilde: bytes) -> list[int]:
-    """FIPS 204 Algorithm 29: Sample sparse challenge polynomial c with tau=49 +/-1 entries."""
+def _sample_in_ball(c_tilde: bytes, tau: int = MLDSA_TAU) -> list[int]:
+    """FIPS 204 Algorithm 29: Sample sparse challenge polynomial c with `tau` +/-1 entries."""
     xof = hashlib.shake_256(c_tilde)
     buf = xof.digest(256)
     signs = int.from_bytes(buf[:8], "little")
     pos = 8
     c = [0] * MLDSA_N
-    for i in range(MLDSA_N - MLDSA_TAU, MLDSA_N):
+    for i in range(MLDSA_N - tau, MLDSA_N):
         while True:
             if pos >= len(buf):
                 buf = xof.digest(len(buf) * 2)
@@ -457,6 +463,183 @@ class MLDSA65Signer:
         tr = hashlib.shake_256(public_key).digest(64)
         mu = hashlib.shake_256(tr + m_prime).digest(64)
         c_tilde_check = hashlib.shake_256(mu + _pack_w1_vec(w1_prime)).digest(32)
+        return hmac.compare_digest(c_tilde, c_tilde_check)
+
+
+class MLDSA87Signer:
+    """NIST FIPS 204 ML-DSA-87 Category-5 Module-Lattice Signer (Strict NSA CNSA 2.0 NSS Suite).
+
+    Parameters (FIPS 204 Table 1): k = 8, l = 7, eta = 2, tau = 60, beta = 120,
+    gamma1 = 2^19, gamma2 = (q - 1) / 32 = 261888, c_tilde = 64 bytes (256-bit collision security).
+    """
+
+    K = 8
+    L = 7
+    ETA = 2
+    TAU = 60
+    BETA = 120
+    CTILDE_BYTES = 64
+
+    def __init__(self, *, prefer_native_liboqs: bool = False) -> None:
+        self._use_liboqs = bool(prefer_native_liboqs and _HAS_LIBOQS)
+
+    @property
+    def algorithm(self) -> str:
+        return "ML-DSA-87"
+
+    @property
+    def provider_name(self) -> str:
+        return "liboqs-native" if self._use_liboqs else "pure-python-cnsa2-module-lattice-fswa"
+
+    def keygen(self, *, seed: bytes | None = None) -> SignatureKeyPair:
+        if self._use_liboqs and _oqs is not None:
+            with _oqs.Signature("ML-DSA-87") as sig:
+                pk = sig.generate_keypair()
+                sk = sig.export_secret_key()
+            kid = hashlib.sha256(pk).hexdigest()[:16]
+            return SignatureKeyPair(self.algorithm, self.provider_name, f"mldsa87-{kid}", pk, sk)
+
+        xi = seed if seed is not None else os.urandom(32)
+        if len(xi) != 32:
+            raise ValueError("ML-DSA-87 deterministic seed must be 32 bytes.")
+        expanded = hashlib.shake_256(xi + bytes([self.K, self.L])).digest(128)
+        rho, rho_s, key_k = expanded[:32], expanded[32:96], expanded[96:128]
+
+        a_hat = [[_rej_ntt_poly(rho, i, j) for j in range(self.L)] for i in range(self.K)]
+        s1 = [_sample_eta_poly(rho_s, j, eta=self.ETA) for j in range(self.L)]
+        s2 = [_sample_eta_poly(rho_s, self.L + i, eta=self.ETA) for i in range(self.K)]
+        s1_hat = [mldsa_ntt(p) for p in s1]
+
+        t_vec: list[list[int]] = []
+        for i in range(self.K):
+            acc_hat = [0] * MLDSA_N
+            for j in range(self.L):
+                prod = mldsa_pointwise_mul(a_hat[i][j], s1_hat[j])
+                acc_hat = [(x + y) % MLDSA_Q for x, y in zip(acc_hat, prod)]
+            t_vec.append([(x + y) % MLDSA_Q for x, y in zip(mldsa_ntt_inv(acc_hat), s2[i])])
+
+        pk = rho + b"".join(_pack_poly_24(p) for p in t_vec)
+        tr = hashlib.shake_256(pk).digest(64)
+        sk = (
+            rho
+            + key_k
+            + tr
+            + b"".join(_pack_poly_24(p) for p in s1)
+            + b"".join(_pack_poly_24(p) for p in s2)
+            + b"".join(_pack_poly_24(p) for p in t_vec)
+        )
+        kid = hashlib.sha256(pk).hexdigest()[:16]
+        return SignatureKeyPair(self.algorithm, self.provider_name, f"mldsa87-{kid}", pk, sk)
+
+    def sign(self, secret_key: bytes, message: bytes, *, context: bytes = b"") -> bytes:
+        if len(context) > 255:
+            raise ValueError("FIPS 204 context string must be <= 255 bytes.")
+        m_prime = bytes([0, len(context)]) + context + message
+
+        if self._use_liboqs and _oqs is not None:
+            with _oqs.Signature("ML-DSA-87", secret_key) as sig:
+                return sig.sign(m_prime)
+
+        poly_bytes = MLDSA_N * 3
+        expected_sk_len = 32 + 32 + 64 + (self.L + 2 * self.K) * poly_bytes
+        if len(secret_key) != expected_sk_len:
+            raise ValueError(f"Invalid ML-DSA-87 secret key length: {len(secret_key)}")
+
+        rho, key_k, tr = secret_key[:32], secret_key[32:64], secret_key[64:128]
+        off = 128
+        s1 = [_unpack_poly_24(secret_key[off + j * poly_bytes : off + (j + 1) * poly_bytes]) for j in range(self.L)]
+        off += self.L * poly_bytes
+        s2 = [_unpack_poly_24(secret_key[off + i * poly_bytes : off + (i + 1) * poly_bytes]) for i in range(self.K)]
+
+        a_hat = [[_rej_ntt_poly(rho, i, j) for j in range(self.L)] for i in range(self.K)]
+        s1_hat = [mldsa_ntt(p) for p in s1]
+        s2_hat = [mldsa_ntt(p) for p in s2]
+
+        mu = hashlib.shake_256(tr + m_prime).digest(64)
+        rho_prime = hashlib.shake_256(key_k + (b"\x00" * 32) + mu).digest(64)
+
+        kappa = 0
+        while kappa < 4096:
+            y = [_expand_mask_poly(rho_prime, kappa + j) for j in range(self.L)]
+            kappa += self.L
+            y_hat = [mldsa_ntt(p) for p in y]
+
+            w: list[list[int]] = []
+            for i in range(self.K):
+                acc_hat = [0] * MLDSA_N
+                for j in range(self.L):
+                    prod = mldsa_pointwise_mul(a_hat[i][j], y_hat[j])
+                    acc_hat = [(a + b) % MLDSA_Q for a, b in zip(acc_hat, prod)]
+                w.append(mldsa_ntt_inv(acc_hat))
+
+            w1 = _high_bits_vec(w)
+            c_tilde = hashlib.shake_256(mu + _pack_w1_vec(w1)).digest(self.CTILDE_BYTES)
+            c_hat = mldsa_ntt(_sample_in_ball(c_tilde, tau=self.TAU))
+
+            z: list[list[int]] = []
+            for j in range(self.L):
+                cs1_j = mldsa_ntt_inv(mldsa_pointwise_mul(c_hat, s1_hat[j]))
+                z.append([(y_c + cs_c) % MLDSA_Q for y_c, cs_c in zip(y[j], cs1_j)])
+            if _inf_norm_centered(z) >= MLDSA_GAMMA1 - self.BETA:
+                continue
+
+            r_check: list[list[int]] = []
+            for i in range(self.K):
+                cs2_i = mldsa_ntt_inv(mldsa_pointwise_mul(c_hat, s2_hat[i]))
+                r_check.append([(w_c - cs_c) % MLDSA_Q for w_c, cs_c in zip(w[i], cs2_i)])
+            if _low_bits_inf_norm(r_check) >= MLDSA_GAMMA2 - self.BETA:
+                continue
+
+            return c_tilde + b"".join(_pack_poly_24(p) for p in z)
+
+        raise RuntimeError("ML-DSA-87 Fiat-Shamir rejection loop exceeded bound.")
+
+    def verify(self, public_key: bytes, message: bytes, signature: bytes, *, context: bytes = b"") -> bool:
+        if len(context) > 255:
+            return False
+        m_prime = bytes([0, len(context)]) + context + message
+
+        if self._use_liboqs and _oqs is not None:
+            with _oqs.Signature("ML-DSA-87") as sig:
+                return bool(sig.verify(m_prime, signature, public_key))
+
+        poly_bytes = MLDSA_N * 3
+        if len(public_key) != 32 + self.K * poly_bytes:
+            return False
+        if len(signature) != self.CTILDE_BYTES + self.L * poly_bytes:
+            return False
+
+        try:
+            rho = public_key[:32]
+            t_vec = [_unpack_poly_24(public_key[32 + i * poly_bytes : 32 + (i + 1) * poly_bytes]) for i in range(self.K)]
+            c_tilde = signature[: self.CTILDE_BYTES]
+            z_vec = [
+                _unpack_poly_24(signature[self.CTILDE_BYTES + j * poly_bytes : self.CTILDE_BYTES + (j + 1) * poly_bytes])
+                for j in range(self.L)
+            ]
+        except ValueError:
+            return False
+
+        if _inf_norm_centered(z_vec) >= MLDSA_GAMMA1 - self.BETA:
+            return False
+
+        a_hat = [[_rej_ntt_poly(rho, i, j) for j in range(self.L)] for i in range(self.K)]
+        z_hat = [mldsa_ntt(p) for p in z_vec]
+        c_hat = mldsa_ntt(_sample_in_ball(c_tilde, tau=self.TAU))
+
+        w_prime: list[list[int]] = []
+        for i in range(self.K):
+            az_hat = [0] * MLDSA_N
+            for j in range(self.L):
+                prod = mldsa_pointwise_mul(a_hat[i][j], z_hat[j])
+                az_hat = [(a + b) % MLDSA_Q for a, b in zip(az_hat, prod)]
+            ct_hat = mldsa_pointwise_mul(c_hat, mldsa_ntt(t_vec[i]))
+            w_prime.append(mldsa_ntt_inv([(a - b) % MLDSA_Q for a, b in zip(az_hat, ct_hat)]))
+
+        w1_prime = _high_bits_vec(w_prime)
+        tr = hashlib.shake_256(public_key).digest(64)
+        mu = hashlib.shake_256(tr + m_prime).digest(64)
+        c_tilde_check = hashlib.shake_256(mu + _pack_w1_vec(w1_prime)).digest(self.CTILDE_BYTES)
         return hmac.compare_digest(c_tilde, c_tilde_check)
 
 
@@ -787,17 +970,22 @@ class DetachedPQCSignatureBundle:
 
 
 class DualPQCEvidenceSigner:
-    """Signs & verifies long-retention audit payloads with BOTH ML-DSA-65 and SLH-DSA-SHAKE-128s."""
+    """Signs & verifies long-retention audit payloads with BOTH FIPS 204 (ML-DSA-65/87) and FIPS 205 (SLH-DSA)."""
 
     SUITE_ID = "PQC-DUAL-SIG-MLDSA65-SLHDSASHAKE128-V1"
+    SUITE_ID_CNSA2 = "PQC-CNSA2-DUAL-SIG-MLDSA87-SLHDSASHAKE128-V1"
 
     def __init__(
         self,
-        mldsa: MLDSA65Signer | None = None,
+        mldsa: SignatureProvider | None = None,
         slhdsa: SLHDSAShake128Signer | None = None,
     ) -> None:
-        self.mldsa = mldsa or MLDSA65Signer()
+        self.mldsa: SignatureProvider = mldsa or MLDSA65Signer()
         self.slhdsa = slhdsa or SLHDSAShake128Signer()
+
+    @property
+    def active_suite_id(self) -> str:
+        return self.SUITE_ID_CNSA2 if self.mldsa.algorithm == "ML-DSA-87" else self.SUITE_ID
 
     def generate_keypairs(self) -> tuple[SignatureKeyPair, SignatureKeyPair]:
         return self.mldsa.keygen(), self.slhdsa.keygen()
@@ -811,15 +999,16 @@ class DualPQCEvidenceSigner:
         context: bytes = b"SOVEREIGN-AUDIT-EVIDENCE-V1",
     ) -> DetachedPQCSignatureBundle:
         digest_hex = hashlib.sha256(payload).hexdigest()
+        suite = self.active_suite_id
         transcript = json.dumps(
-            {"suite_id": self.SUITE_ID, "payload_sha256": digest_hex},
+            {"suite_id": suite, "payload_sha256": digest_hex},
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8") + b"|" + payload
         sig_ml = self.mldsa.sign(mldsa_keypair.secret_key, transcript, context=context)
         sig_slh = self.slhdsa.sign(slhdsa_keypair.secret_key, transcript, context=context)
         return DetachedPQCSignatureBundle(
-            suite_id=self.SUITE_ID,
+            suite_id=suite,
             payload_sha256=digest_hex,
             context_hex=context.hex(),
             mldsa_key_id=mldsa_keypair.key_id,
@@ -837,7 +1026,7 @@ class DualPQCEvidenceSigner:
         slhdsa_public_key: bytes,
         expected_context: bytes = b"SOVEREIGN-AUDIT-EVIDENCE-V1",
     ) -> bool:
-        if bundle.suite_id != self.SUITE_ID:
+        if bundle.suite_id not in (self.SUITE_ID, self.SUITE_ID_CNSA2):
             raise SignatureVerificationError(f"Unsupported signature suite: {bundle.suite_id!r}")
         ctx = bytes.fromhex(bundle.context_hex)
         if not hmac.compare_digest(ctx, expected_context):
@@ -846,14 +1035,14 @@ class DualPQCEvidenceSigner:
         if not hmac.compare_digest(digest_hex, bundle.payload_sha256):
             raise SignatureVerificationError("Payload SHA-256 digest mismatch.")
         transcript = json.dumps(
-            {"suite_id": self.SUITE_ID, "payload_sha256": digest_hex},
+            {"suite_id": bundle.suite_id, "payload_sha256": digest_hex},
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8") + b"|" + payload
         sig_ml = base64.b64decode(bundle.mldsa_signature_b64)
         sig_slh = base64.b64decode(bundle.slhdsa_signature_b64)
         if not self.mldsa.verify(mldsa_public_key, transcript, sig_ml, context=ctx):
-            raise SignatureVerificationError("NIST FIPS 204 ML-DSA-65 signature verification failed.")
+            raise SignatureVerificationError(f"NIST FIPS 204 {self.mldsa.algorithm} signature verification failed.")
         if not self.slhdsa.verify(slhdsa_public_key, transcript, sig_slh, context=ctx):
             raise SignatureVerificationError(
                 "NIST FIPS 205 SLH-DSA-SHAKE-128s signature verification failed."

@@ -48,6 +48,10 @@ MLKEM_ZETA = 17  # Primitive 256th root of unity in Z_3329: 17^128 === 3328 === 
 MLKEM_INV_128 = pow(128, -1, MLKEM_Q)  # 3303 in Z_3329
 
 SUITE_ID_HYBRID_MLKEM768 = "PQC-HYBRID-ML-KEM-768-HKDF-SHA256-ETM-V1"
+SUITE_ID_CNSA2_MLKEM1024 = "PQC-CNSA2-ML-KEM-1024-HKDF-SHA256-ETM-V1"
+MLKEM1024_K = 4
+MLKEM1024_DU = 11
+MLKEM1024_DV = 5
 
 
 def _bitrev7(x: int) -> int:
@@ -211,6 +215,24 @@ def validate_mlkem768_encapsulation_key(ek: bytes) -> list[list[int]]:
             )
         if _pack_bits(poly, 12) != chunk:
             raise ValueError("FIPS 203 §7.2 ByteEncode_12 roundtrip check failed.")
+        t_hat.append(poly)
+    return t_hat
+
+
+def validate_mlkem1024_encapsulation_key(ek: bytes) -> list[list[int]]:
+    """FIPS 203 Section 7.2 Encapsulation Key Check for Category-5 ML-KEM-1024 (k=4, 1568 bytes)."""
+    if len(ek) != 1568:
+        raise ValueError(f"Invalid ML-KEM-1024 public key length: {len(ek)} (expected 1568).")
+    t_hat: list[list[int]] = []
+    for i in range(MLKEM1024_K):
+        chunk = ek[i * 384 : (i + 1) * 384]
+        poly = _unpack_bits(chunk, MLKEM_N, 12)
+        if any(coeff >= MLKEM_Q for coeff in poly):
+            raise ValueError(
+                "FIPS 203 §7.2 ML-KEM-1024 modulus check failed: ByteDecode_12 coefficient >= 3329."
+            )
+        if _pack_bits(poly, 12) != chunk:
+            raise ValueError("FIPS 203 §7.2 ML-KEM-1024 ByteEncode_12 roundtrip check failed.")
         t_hat.append(poly)
     return t_hat
 
@@ -531,6 +553,147 @@ class MLKEM768Engine:
         return k_bar
 
 
+class MLKEM1024Engine:
+    """NIST FIPS 203 ML-KEM-1024 Category-5 Engine (Strict NSA CNSA 2.0 NSS Suite: k=4, du=11, dv=5)."""
+
+    # FIPS 203 Table 2 & 3 exact ML-KEM-1024 byte geometry:
+    # pk (ek) = 384 * 4 + 32 = 1568 bytes
+    # sk (dk) = 768 * 4 + 96 = 3168 bytes (1536 dk_pke + 1568 ek + 32 H(ek) + 32 z)
+    # ct      = 32 * (11 * 4 + 5) = 1408 + 160 = 1568 bytes
+    PK_BYTES = 1568
+    CT_BYTES = 1568
+    SK_BYTES = 3168
+    SS_BYTES = 32
+
+    def __init__(self, *, prefer_native_liboqs: bool = False) -> None:
+        self._use_liboqs = bool(prefer_native_liboqs and _HAS_LIBOQS)
+
+    @property
+    def algorithm(self) -> str:
+        return "ML-KEM-1024"
+
+    @property
+    def provider_name(self) -> str:
+        return "liboqs-native" if self._use_liboqs else "pure-python-cnsa2-module-lwe-ntt"
+
+    def _pke_keygen(self, d_seed: bytes) -> tuple[bytes, bytes]:
+        expanded = hashlib.sha3_512(d_seed + bytes([MLKEM1024_K])).digest()
+        rho, sigma = expanded[:32], expanded[32:]
+        a_hat = [[_sample_ntt(rho, j, i) for j in range(MLKEM1024_K)] for i in range(MLKEM1024_K)]
+        s_vec = [ntt_forward(_sample_cbd(sigma, i, MLKEM_ETA1)) for i in range(MLKEM1024_K)]
+        e_vec = [ntt_forward(_sample_cbd(sigma, MLKEM1024_K + i, MLKEM_ETA1)) for i in range(MLKEM1024_K)]
+
+        t_hat: list[list[int]] = []
+        for i in range(MLKEM1024_K):
+            acc = [0] * MLKEM_N
+            for j in range(MLKEM1024_K):
+                acc = poly_add(acc, ntt_base_mul(a_hat[i][j], s_vec[j]))
+            t_hat.append(poly_add(acc, e_vec[i]))
+
+        ek_bytes = b"".join(_pack_bits(poly, 12) for poly in t_hat) + rho
+        dk_bytes = b"".join(_pack_bits(poly, 12) for poly in s_vec)
+        return ek_bytes, dk_bytes
+
+    def _pke_encrypt(self, ek: bytes, msg32: bytes, coins32: bytes) -> bytes:
+        t_hat = validate_mlkem1024_encapsulation_key(ek)
+        rho = ek[1536:1568]
+        a_hat = [[_sample_ntt(rho, j, i) for j in range(MLKEM1024_K)] for i in range(MLKEM1024_K)]
+        r_hat = [ntt_forward(_sample_cbd(coins32, i, MLKEM_ETA1)) for i in range(MLKEM1024_K)]
+        e1 = [_sample_cbd(coins32, MLKEM1024_K + i, MLKEM_ETA2) for i in range(MLKEM1024_K)]
+        e2 = _sample_cbd(coins32, 2 * MLKEM1024_K, MLKEM_ETA2)
+
+        u_polys: list[list[int]] = []
+        for i in range(MLKEM1024_K):
+            acc_hat = [0] * MLKEM_N
+            for j in range(MLKEM1024_K):
+                acc_hat = poly_add(acc_hat, ntt_base_mul(a_hat[j][i], r_hat[j]))
+            u_polys.append(poly_add(ntt_inverse(acc_hat), e1[i]))
+
+        v_hat = [0] * MLKEM_N
+        for j in range(MLKEM1024_K):
+            v_hat = poly_add(v_hat, ntt_base_mul(t_hat[j], r_hat[j]))
+        v_poly = poly_add(poly_add(ntt_inverse(v_hat), e2), _encode_message_to_poly(msg32))
+
+        c1 = b"".join(_pack_bits(_compress_poly(u, MLKEM1024_DU), MLKEM1024_DU) for u in u_polys)
+        c2 = _pack_bits(_compress_poly(v_poly, MLKEM1024_DV), MLKEM1024_DV)
+        return c1 + c2
+
+    def _pke_decrypt(self, dk_pke: bytes, ct: bytes) -> bytes:
+        if len(ct) != self.CT_BYTES:
+            raise ValueError(f"Invalid ML-KEM-1024 ciphertext length: {len(ct)}")
+        s_hat = [_unpack_bits(dk_pke[i * 384 : (i + 1) * 384], MLKEM_N, 12) for i in range(MLKEM1024_K)]
+        # Each u_i compressed at du=11 bits occupies 256 * 11 / 8 = 352 bytes (4 * 352 = 1408 bytes)
+        u_polys = [
+            _decompress_poly(_unpack_bits(ct[i * 352 : (i + 1) * 352], MLKEM_N, MLKEM1024_DU), MLKEM1024_DU)
+            for i in range(MLKEM1024_K)
+        ]
+        v_poly = _decompress_poly(_unpack_bits(ct[1408:1568], MLKEM_N, MLKEM1024_DV), MLKEM1024_DV)
+
+        su_hat = [0] * MLKEM_N
+        for j in range(MLKEM1024_K):
+            su_hat = poly_add(su_hat, ntt_base_mul(s_hat[j], ntt_forward(u_polys[j])))
+        w_poly = poly_sub(v_poly, ntt_inverse(su_hat))
+        return _decode_poly_to_message(w_poly)
+
+    def keygen(self, *, seed: bytes | None = None) -> KEMKeyPair:
+        if self._use_liboqs and _oqs is not None:
+            with _oqs.KeyEncapsulation("ML-KEM-1024") as kem:
+                pk = kem.generate_keypair()
+                sk = kem.export_secret_key()
+            kid = hashlib.sha256(pk).hexdigest()[:16]
+            return KEMKeyPair(self.algorithm, self.provider_name, f"mlkem1024-{kid}", pk, sk)
+
+        if seed is not None and len(seed) != 64:
+            raise ValueError("Optional deterministic ML-KEM-1024 seed must be 64 bytes (d || z).")
+        material = seed if seed is not None else os.urandom(64)
+        d_seed, z_seed = material[:32], material[32:]
+        ek, dk_pke = self._pke_keygen(d_seed)
+        h_ek = hashlib.sha3_256(ek).digest()
+        dk = dk_pke + ek + h_ek + z_seed
+        kid = hashlib.sha256(ek).hexdigest()[:16]
+        return KEMKeyPair(self.algorithm, self.provider_name, f"mlkem1024-{kid}", ek, dk)
+
+    def encapsulate(self, public_key: bytes, *, randomness: bytes | None = None) -> tuple[bytes, bytes]:
+        validate_mlkem1024_encapsulation_key(public_key)
+        if self._use_liboqs and _oqs is not None:
+            with _oqs.KeyEncapsulation("ML-KEM-1024") as kem:
+                ct, ss = kem.encap_secret(public_key)
+            return ct, ss
+
+        m = randomness if randomness is not None else os.urandom(32)
+        if len(m) != 32:
+            raise ValueError("ML-KEM-1024 encapsulation randomness must be 32 bytes.")
+        h_ek = hashlib.sha3_256(public_key).digest()
+        kr = hashlib.sha3_512(m + h_ek).digest()
+        shared_secret, r_coins = kr[:32], kr[32:]
+        ciphertext = self._pke_encrypt(public_key, m, r_coins)
+        return ciphertext, shared_secret
+
+    def decapsulate(self, secret_key: bytes, ciphertext: bytes) -> bytes:
+        if self._use_liboqs and _oqs is not None:
+            with _oqs.KeyEncapsulation("ML-KEM-1024", secret_key) as kem:
+                return kem.decap_secret(ciphertext)
+
+        if len(secret_key) != self.SK_BYTES:
+            raise ValueError(f"Expected {self.SK_BYTES}-byte ML-KEM-1024 secret key.")
+        if len(ciphertext) != self.CT_BYTES:
+            raise ValueError(f"Expected {self.CT_BYTES}-byte ML-KEM-1024 ciphertext.")
+
+        dk_pke = secret_key[:1536]
+        ek = secret_key[1536:3104]
+        h_ek = secret_key[3104:3136]
+        z_seed = secret_key[3136:3168]
+
+        m_prime = self._pke_decrypt(dk_pke, ciphertext)
+        kr_prime = hashlib.sha3_512(m_prime + h_ek).digest()
+        k_prime, r_prime = kr_prime[:32], kr_prime[32:]
+        k_bar = hashlib.shake_256(z_seed + ciphertext).digest(32)
+        c_prime = self._pke_encrypt(ek, m_prime, r_prime)
+        if hmac.compare_digest(ciphertext, c_prime):
+            return k_prime
+        return k_bar
+
+
 class X25519MLKEM768HybridKEM:
     """IETF X25519 + NIST FIPS 203 ML-KEM-768 Composite Hybrid KEM (X-Wing / TLS 1.3 combiner).
 
@@ -722,6 +885,14 @@ class HybridPQCEnvelope:
             + ciphertext
         )
 
+    @property
+    def suite_id(self) -> str:
+        return (
+            SUITE_ID_CNSA2_MLKEM1024
+            if self.kem.algorithm == "ML-KEM-1024"
+            else SUITE_ID_HYBRID_MLKEM768
+        )
+
     def seal(
         self,
         plaintext: bytes,
@@ -734,14 +905,15 @@ class HybridPQCEnvelope:
         kem_ct, pqc_ss = self.kem.encapsulate(recipient_public_key)
         nonce = os.urandom(16)
         classical_salt = os.urandom(32)
+        active_suite = self.suite_id
 
-        # Classical binding secret mixed into HKDF IKM alongside ML-KEM-768 shared secret
+        # Classical binding secret mixed into HKDF IKM alongside ML-KEM shared secret
         classical_binding = hashlib.sha256(
             classical_salt + hashlib.sha256(recipient_public_key).digest() + nonce
         ).digest()
 
         info = (
-            f"{SUITE_ID_HYBRID_MLKEM768}|kid={key_id}|alg={self.kem.algorithm}".encode(
+            f"{active_suite}|kid={key_id}|alg={self.kem.algorithm}".encode(
                 "utf-8"
             )
         )
@@ -755,7 +927,7 @@ class HybridPQCEnvelope:
 
         ciphertext = _xor_shake256_stream(enc_key, nonce, plaintext)
         transcript = self._build_mac_transcript(
-            suite_id=SUITE_ID_HYBRID_MLKEM768,
+            suite_id=active_suite,
             key_id=key_id,
             nonce=nonce,
             classical_salt=classical_salt,
@@ -766,7 +938,7 @@ class HybridPQCEnvelope:
         mac_tag = hmac.new(mac_key, transcript, hashlib.sha256).hexdigest()
 
         return PQCSealedPayload(
-            suite_id=SUITE_ID_HYBRID_MLKEM768,
+            suite_id=active_suite,
             key_id=key_id,
             kem_algorithm=self.kem.algorithm,
             kem_provider=self.kem.provider_name,
@@ -787,7 +959,7 @@ class HybridPQCEnvelope:
         expected_aad: bytes | None = None,
     ) -> bytes:
         """Verify Encrypt-then-MAC integrity BEFORE decrypting payload."""
-        if sealed.suite_id != SUITE_ID_HYBRID_MLKEM768:
+        if sealed.suite_id not in (SUITE_ID_HYBRID_MLKEM768, SUITE_ID_CNSA2_MLKEM1024):
             raise EnvelopeAuthenticationError(
                 f"Unsupported PQC suite_id: {sealed.suite_id!r}"
             )
@@ -807,7 +979,7 @@ class HybridPQCEnvelope:
         ).digest()
 
         info = (
-            f"{SUITE_ID_HYBRID_MLKEM768}|kid={sealed.key_id}|alg={self.kem.algorithm}".encode(
+            f"{sealed.suite_id}|kid={sealed.key_id}|alg={self.kem.algorithm}".encode(
                 "utf-8"
             )
         )
