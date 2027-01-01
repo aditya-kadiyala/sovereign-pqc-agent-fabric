@@ -1,6 +1,6 @@
-# Sovereign PQC Agent Fabric (`v1.4.0`)
+# Sovereign PQC Agent Fabric (`v1.5.0`)
 
-**Sovereign Multi-Agent StateGraph Orchestration, Model Context Protocol (MCP) JSON-RPC 2.0 Runtime, Strict NSA `CNSA 2.0` Category-5 (`ML-KEM-1024`, `ML-DSA-87`) + Hybrid NIST FIPS 203/204/205 (`X25519 + ML-KEM-768`, `ML-DSA-65`, `SLH-DSA-SHAKE-128s`) Post-Quantum Audit Fabric, and 16-Jurisdiction CycloneDX 1.6 `CBOM` Scanner.**
+**Sovereign Multi-Agent StateGraph Orchestration, Model Context Protocol (MCP) JSON-RPC 2.0 Runtime, Day-1 NSA `CNSA 2.0` Category-5 (`ML-KEM-1024`, `ML-DSA-87`) + Hybrid NIST FIPS 203/204/205 Post-Quantum Audit Fabric, Cross-Carrier Provenance Taint Engine, Multimodal Steganographic Sanitizer, and USG Dec-2026 5-Agency + 16-Jurisdiction CycloneDX 1.6 `CBOM` Scanner.**
 
 ![Sovereign PQC Agent Fabric Architecture](docs/architecture.svg)
 
@@ -26,9 +26,11 @@ Regulated enterprise systems across **financial services, insurance solvency rep
 | **Enterprise Triage Agents** | [`src/sovereign_fabric/agents.py`](src/sovereign_fabric/agents.py) | `Planner → [HybridRetriever \|\| ToolExecutor] → Verifier → Critic` workflow combining embedded **BM25 + 64-dim hashed cosine vector hybrid search**, deterministic SLA/HNDL anomaly scoring, zero-trust PII scrubbing, and bounded cyclic evidence refinement. |
 | **NIST FIPS 203 (`ML-KEM-768` / `ML-KEM-1024`) & X25519 Hybrid Envelope** | [`src/sovereign_fabric/pqc_envelope.py`](src/sovereign_fabric/pqc_envelope.py) | Crypto-agile `KEMProvider` interface with `liboqs` native detection, pure-Python **Module-LWE Lattice KEMs** for both **Category-3 `ML-KEM-768`** ($k=3$) and **strict NSA `CNSA 2.0` Category-5 `ML-KEM-1024`** ($k=4, d_u=11, d_v=5$, `ek=1568B, dk=3168B, ct=1568B`, `--cnsa2-strict`), **FIPS 203 §7.2 `ByteDecode_12` modulus checks**, Fujisaki-Okamoto IND-CCA2 implicit rejection, **RFC 7748 `X25519` + `ML-KEM-768` hybrid KEM**, **RFC 5869 `HKDF-SHA256`**, and **Encrypt-then-MAC**. |
 | **NIST FIPS 204 (`ML-DSA-65` / `ML-DSA-87`) & 205 Dual Signatures** | [`src/sovereign_fabric/pqc_signatures.py`](src/sovereign_fabric/pqc_signatures.py) | Dual-assumption post-quantum detached signatures combining **Category-3 `ML-DSA-65`** or **strict NSA `CNSA 2.0` Category-5 `ML-DSA-87`** ($k=8, l=7, \eta=2, \tau=60$, $\mathbb{Z}_{8380417}[X]/(X^{256}+1)$) with **NIST FIPS 205 `SLH-DSA-SHAKE-128s`** via `DualPQCEvidenceSigner`. |
-| **Tamper-Evident Audit Ledger** | [`src/sovereign_fabric/audit_ledger.py`](src/sovereign_fabric/audit_ledger.py) | Append-only canonical SHA-256 hash chain (`prev_hash` linkage from genesis) + **RFC 6962 domain-separated binary Merkle tree root** (`0x00` leaf / `0x01` internal node prefixes) sealed inside an `ML-KEM-768` envelope. Any 1-bit flip in ciphertext, AAD, or historical ledger entries triggers immediate deterministic rejection. |
-| **CycloneDX 1.6 CBOM & 16-Country Mandate Engine** | [`src/sovereign_fabric/cbom.py`](src/sovereign_fabric/cbom.py) | Zero-dependency Cryptographic Bill of Materials (`CBOM`) scanner auditing source & TLS configs (incl. `SM2`/`SM9` & `KpqC`/`NGCC` candidates) against **16 sovereign PQC cutoffs** (`US-CNSA2`, `FR-ANSSI`, `IN-CII`, `SG-MAS`, `AU-ASD`, `DE-BSI`, `EU-NIS2`, `ES-CCN`, `NL-AIVD`, `US-NIST`, `CN-OSCCA`, `TW-NICS`, `UK-NCSC`, `JP-GOV`, `KR-NIS`, `CA-CCCS`) via `--cbom` CLI and `POST /v1/cbom/scan`. |
-| **Async HTTP / ASGI Service & CLI** | [`src/sovereign_fabric/server.py`](src/sovereign_fabric/server.py), [`src/sovereign_fabric/cli.py`](src/sovereign_fabric/cli.py) | Zero-dependency `asyncio` HTTP/1.1 service (`/health`, `/mcp`, `/v1/triage`, `/v1/audit/verify`, `/v1/cbom/scan`), optional `create_fastapi_app()` ASGI factory, and an end-to-end CLI benchmark & adversarial tamper-proof runner. |
+| **Tamper-Evident Audit Ledger** | [`src/sovereign_fabric/audit_ledger.py`](src/sovereign_fabric/audit_ledger.py) | Append-only canonical SHA-256 hash chain (`prev_hash` linkage from genesis) + **RFC 6962 domain-separated binary Merkle tree root** (`0x00` leaf / `0x01` internal node prefixes) sealed inside an `ML-KEM-768` / `ML-KEM-1024` envelope. Any 1-bit flip in ciphertext, AAD, or historical ledger entries triggers immediate deterministic rejection. |
+| **Cross-Carrier Provenance Taint Engine** | [`src/sovereign_fabric/cross_carrier_taint.py`](src/sovereign_fabric/cross_carrier_taint.py) | Defends against `CrossCraft` cross-carrier composition attacks (`arXiv:2612.41397`): tracks provenance across `MCP_TOOL`, `SKILL_INSTRUCTION`, `MEMORY_RECALL`, `TRUSTED_USER`, and `SYSTEM_POLICY`, blocks unapproved cross-carrier flows into `network_exfil`, `shell_exec`, `credential_read`, and `memory_poison_write` (`~0.017 ms p50`), and emits `ML-DSA-87`-signed canonical audit records. |
+| **Multimodal Steganographic Sanitizer** | [`src/sovereign_fabric/multimodal_sanitizer.py`](src/sovereign_fabric/multimodal_sanitizer.py) | Defends VLM gateways against covert SVG & raster collusion (*Hidden in the Picture* `arXiv:2612.46990`, *Splice* `arXiv:2612.50862`): strips XML comments, `<script>`/`<foreignObject>`/`<metadata>`, `data-*`, and invisible/off-`viewBox` nodes while quantizing SVG coordinates/RGB (`~0.027 ms p50`), and scrubs 2D/3D/PPM/palette raster LSB channels with Westfeld–Pfitzmann PoV $\chi^2$ scoring (`PSNR ~46.36 dB > 38 dB`). |
+| **CycloneDX 1.6 CBOM & USG Dec-2026 PQC Cliff Auditor** | [`src/sovereign_fabric/cbom.py`](src/sovereign_fabric/cbom.py) | Audits source & TLS configs against **16 sovereign PQC cutoffs** plus `evaluate_usg_dec2026_pqc_cliff()` enforcing the **Dec 30, 2026 USG 5-Agency (`ODNI`, `ONCD`, `NSA`, `CISA`, `NIST`) PQC Deprecation Cliff** (`<384`-bit ECC, standalone `Ed25519`/`X25519`, `DSA`, `DH<3072`, pairing curves `DEPRECATED_IMMEDIATELY` & `DISALLOWED_AFTER_2027-12-31`; `RSA` & `P-384`/`Ed448` `DEPRECATED_AFTER_2028-12-31`; `CNSA 2.0` `Jan 1, 2027` live NSS gate). |
+| **Async HTTP / ASGI Service & CLI** | [`src/sovereign_fabric/server.py`](src/sovereign_fabric/server.py), [`src/sovereign_fabric/cli.py`](src/sovereign_fabric/cli.py) | Zero-dependency `asyncio` HTTP/1.1 service (`/health`, `/mcp`, `/v1/triage`, `/v1/audit/verify`, `/v1/cbom/scan`, `/v1/security/cross-carrier/evaluate`, `/v1/security/multimodal/sanitize-svg`), optional `create_fastapi_app()` ASGI factory, and `--cnsa2-strict` CLI benchmark runner. |
 
 ---
 
@@ -50,10 +52,10 @@ Sample measured performance on Apple Silicon (`Python 3.13.3`, pure-Python NTT `
 ### 2. Scan Any Codebase for CycloneDX 1.6 `CBOM` & 16-Jurisdiction PQC Compliance
 
 ```bash
-PYTHONPATH=src python3 -m sovereign_fabric.cli --cbom . --cbom-as-of 2026-12-26
+PYTHONPATH=src python3 -m sovereign_fabric.cli --cbom . --cbom-as-of 2027-01-01
 ```
 
-### 3. Run the Automated Test Suite (`34` Unit, NIST/RFC KAT, CNSA 2.0 Level-5, CBOM & Integration Tests)
+### 3. Run the Automated Test Suite (`45` Unit, NIST/RFC KAT, CNSA 2.0 Day-1, CrossCraft Taint, Multimodal Stego, CBOM & Wire Tests)
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
@@ -117,12 +119,16 @@ sovereign-pqc-agent-fabric/
 │       ├── graph.py              # Typed Async StateGraph, Parallel Fan-Out, Retries & Breakers
 │       ├── mcp_registry.py       # MCP JSON-RPC 2.0 Tool Registry & JSON Schema Validator
 │       ├── agents.py             # Planner/Retriever/ToolExecutor/Verifier/Critic + Hybrid Search
-│       ├── pqc_envelope.py       # NIST FIPS 203 ML-KEM-768 (NTT + liboqs hook) + HKDF + EtM
-│       ├── audit_ledger.py       # SHA-256 Hash Chain + RFC 6962 Merkle Tree + PQC Bundle
-│       ├── server.py             # Zero-dep AsyncIO HTTP/1.1 Server + FastAPI ASGI Factory
-│       └── cli.py                # End-to-End Demo, Tamper Simulator & Throughput Benchmark
+│       ├── pqc_envelope.py           # NIST FIPS 203 ML-KEM-768/1024 + X25519 Hybrid + HKDF + EtM
+│       ├── pqc_signatures.py         # NIST FIPS 204 ML-DSA-65/87 + FIPS 205 SLH-DSA Dual Signer
+│       ├── cross_carrier_taint.py    # CrossCraft Provenance Taint & Sink Policy Engine
+│       ├── multimodal_sanitizer.py   # Deterministic SVG & Raster/PPM/Palette LSB Stego Gate
+│       ├── cbom.py                   # CycloneDX 1.6 CBOM + 16-Country + USG Dec-2026 Cliff Engine
+│       ├── audit_ledger.py           # SHA-256 Hash Chain + RFC 6962 Merkle Tree + PQC Bundle
+│       ├── server.py                 # Zero-dep AsyncIO HTTP/1.1 Server + FastAPI ASGI Factory
+│       └── cli.py                    # End-to-End Demo, Tamper Simulator & Throughput Benchmark
 └── tests/
-    └── test_fabric.py            # 34 unit, NIST/RFC KAT, CNSA 2.0 Level-5, CBOM & integration tests (100% pass)
+    └── test_fabric.py                # 45 unit, KAT, CNSA 2.0, taint, stego, CBOM & wire tests (100% pass)
 ```
 
 ---

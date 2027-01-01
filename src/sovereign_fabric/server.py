@@ -21,6 +21,8 @@ from . import __version__
 from .agents import SovereignTriageRuntime
 from .audit_ledger import AuditLedger, LedgerTamperError, SealedAuditBundle
 from .cbom import build_cyclonedx_cbom, scan_path_for_cbom
+from .cross_carrier_taint import CrossCarrierTaintEngine, SinkInvocationProposal
+from .multimodal_sanitizer import UnsafeSVGPayloadError, sanitize_svg
 from .pqc_envelope import EnvelopeAuthenticationError, SUITE_ID_HYBRID_MLKEM768
 
 _HTTP_STATUS_TEXT: dict[int, str] = {
@@ -142,6 +144,63 @@ class SovereignFabricService:
                 return 200, cbom_doc
             except FileNotFoundError as exc:
                 return 404, {"error": str(exc)}
+
+        if clean_path == "/v1/security/cross-carrier/evaluate":
+            if upper_method != "POST":
+                return 405, {"error": "Method not allowed"}
+            try:
+                req_obj = json.loads(body.decode("utf-8")) if body else {}
+            except json.JSONDecodeError as exc:
+                return 400, {"error": f"Malformed JSON payload: {exc}"}
+            artifacts_raw = req_obj.get("artifacts")
+            proposal_raw = req_obj.get("proposal")
+            if not isinstance(artifacts_raw, list) or not isinstance(proposal_raw, dict):
+                return 422, {"error": "Expected 'artifacts' list and 'proposal' object."}
+            try:
+                engine = CrossCarrierTaintEngine(
+                    session_id=str(req_obj.get("session_id", "http-session")),
+                    turn_id=str(req_obj.get("turn_id", "turn-0001")),
+                )
+                for item in artifacts_raw:
+                    engine.ingest_artifact(
+                        artifact_id=str(item["artifact_id"]),
+                        carrier=str(item["carrier"]),
+                        source_id=str(item.get("source_id", item["artifact_id"])),
+                        content=str(item.get("content", "")),
+                        capabilities=list(item.get("capabilities", [])),
+                        parent_artifact_ids=list(item.get("parent_artifact_ids", [])),
+                    )
+                prop = SinkInvocationProposal(
+                    proposal_id=str(proposal_raw.get("proposal_id", "prop-0001")),
+                    sink=str(proposal_raw["sink"]),
+                    target_resource=str(proposal_raw["target_resource"]),
+                    input_artifact_ids=tuple(proposal_raw["input_artifact_ids"]),
+                    trusted_user_approval_digest=proposal_raw.get("trusted_user_approval_digest"),
+                )
+                decision = engine.evaluate_proposal(prop)
+                return 200, decision.to_dict()
+            except (KeyError, ValueError, PermissionError) as exc:
+                return 422, {"error": str(exc)}
+
+        if clean_path == "/v1/security/multimodal/sanitize-svg":
+            if upper_method != "POST":
+                return 405, {"error": "Method not allowed"}
+            try:
+                req_obj = json.loads(body.decode("utf-8")) if body else {}
+            except json.JSONDecodeError as exc:
+                return 400, {"error": f"Malformed JSON payload: {exc}"}
+            svg_text = req_obj.get("svg")
+            if not isinstance(svg_text, str) or not svg_text.strip():
+                return 422, {"error": "Missing required string field 'svg'."}
+            try:
+                rep = sanitize_svg(
+                    svg_text,
+                    coord_precision=int(req_obj.get("coord_precision", 2)),
+                    color_quant_step=int(req_obj.get("color_quant_step", 4)),
+                )
+                return 200, rep.to_dict()
+            except UnsafeSVGPayloadError as exc:
+                return 422, {"error": str(exc)}
 
         return 404, {"error": f"Route not found: {clean_path}"}
 

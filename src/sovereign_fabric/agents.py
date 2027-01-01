@@ -165,7 +165,7 @@ def build_enterprise_mcp_registry() -> MCPToolRegistry:
     """Create an MCP JSON-RPC 2.0 registry populated with sovereign enterprise tools."""
     registry = MCPToolRegistry(
         server_name="sovereign-pqc-agent-fabric",
-        server_version="1.0.0",
+        server_version="1.5.0",
     )
 
     def _tool_hybrid_search(args: dict[str, Any]) -> dict[str, Any]:
